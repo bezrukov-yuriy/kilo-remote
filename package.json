@@ -1,0 +1,87 @@
+{
+  "name": "kilo-remote",
+  "displayName": "Kilo Remote",
+  "version": "0.1.0",
+  "private": true,
+  "publisher": "kilo-remote",
+  "description": "Мост между телефоном в локальной сети и серверами `kilo serve` расширения Kilo Code (VS Code): статус сессий, промпты, ответы на разрешения и вопросы. Сервер запускается из VS Code — без консоли.",
+  "type": "module",
+  "engines": {
+    "node": ">=24",
+    "vscode": "^1.105.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      { "title": "Запустить сервер", "command": "kilo-remote.start" },
+      { "title": "Остановить сервер", "command": "kilo-remote.stop" },
+      { "title": "Перезапустить сервер (новый PIN)", "command": "kilo-remote.restart" },
+      { "title": "Показать PIN и адреса", "command": "kilo-remote.showPanel" },
+      { "title": "Копировать адрес для телефона", "command": "kilo-remote.copyAddress" },
+      { "title": "Открыть в браузере", "command": "kilo-remote.openInBrowser" },
+      { "title": "Сбросить сессии телефонов", "command": "kilo-remote.resetSessions" },
+      { "title": "Зонд живого сервера Kilo", "command": "kilo-remote.probe" },
+      { "title": "Показать журнал", "command": "kilo-remote.showLog" }
+    ],
+    "configuration": {
+      "title": "Kilo Remote",
+      "properties": {
+        "kilo-remote.port": {
+          "type": "number",
+          "default": 4180,
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "Порт HTTP-сервера моста для телефона."
+        },
+        "kilo-remote.host": {
+          "type": "string",
+          "default": "0.0.0.0",
+          "description": "Адрес привязки: 0.0.0.0 — все интерфейсы (доступ из локальной сети), 127.0.0.1 — только этот компьютер."
+        },
+        "kilo-remote.autoStart": {
+          "type": "boolean",
+          "default": true,
+          "description": "Запускать сервер при старте VS Code. Сервер один на компьютер: его держит окно, первым занявшее порт; остальные окна подхватывают сервер, когда оно закрывается."
+        },
+        "kilo-remote.notifyOnStart": {
+          "type": "boolean",
+          "default": true,
+          "description": "Показывать уведомление с PIN и адресом при автоматическом запуске."
+        },
+        "kilo-remote.probeSeconds": {
+          "type": "number",
+          "default": 10,
+          "minimum": 1,
+          "maximum": 600,
+          "description": "Сколько секунд команда «Зонд живого сервера Kilo» слушает события."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "probe": "node src/probe.ts",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --format=esm --platform=node --target=node20 --external:vscode --sourcemap",
+    "watch": "npm run build -- --watch",
+    "smoke": "node scripts/smoke-extension.mjs",
+    "vsix": "npm run build && vsce package --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/vscode": "^1.105.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3"
+  }
+}

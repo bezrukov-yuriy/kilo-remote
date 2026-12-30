@@ -1,0 +1,14 @@
+# В VSIX входят только собранный бандл (dist/), мобильная страница (public/) и манифест с README.
+# Зависимостей в рантайме нет: esbuild втягивает весь TypeScript в один файл.
+.vscode/**
+src/**
+test/**
+scripts/**
+node_modules/**
+tsconfig.json
+kilo-remote.service
+AGENTS.md
+.gitignore
+.vscodeignore
+package-lock.json
+**/*.vsix

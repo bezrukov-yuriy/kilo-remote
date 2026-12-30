@@ -1,0 +1,19 @@
+# systemd USER unit для Kilo Remote — моста к Kilo Code (VS Code).
+# Скопировать: cp kilo-remote.service ~/.config/systemd/user/kilo-remote.service
+# Включить:    systemctl --user daemon-reload && systemctl --user enable --now kilo-remote
+# PIN в журнале: journalctl --user -u kilo-remote -n 40 --no-pager
+# С каждым перезапуском unit'а PIN новый, но телефоны с живой cookie остаются (30 дней).
+
+[Unit]
+Description=Kilo Remote — мост к Kilo Code
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/node %h/projects/kilo-remote/src/main.ts
+WorkingDirectory=%h/projects/kilo-remote
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
