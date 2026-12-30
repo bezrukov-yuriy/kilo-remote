@@ -238,6 +238,22 @@ test('service worker: images — the cached copy at once, a fresh one in the bac
   assert.equal(await next?.text(), 'new icon', 'the cache now holds the fresh copy');
 });
 
+test('service worker: fonts — the cached copy at once, a fresh one in the background', async () => {
+  const w = await ready();
+  w.network.state.overrides.set('/golos-latin.woff2', 'new font');
+  w.network.state.slow = true;
+  const { taken, background } = dispatch(w, { method: 'GET', url: `${ORIGIN}/golos-latin.woff2`, mode: 'cors', destination: 'font' });
+  const served = await taken; // does not wait for the network
+  assert.ok(served);
+  assert.deepEqual(Buffer.from(await served.arrayBuffer()), await readFile(path.join(PUBLIC, 'golos-latin.woff2')), 'the cached copy');
+  w.network.release(); // the network answers later
+  await background;
+  w.network.state.slow = false;
+  w.network.state.online = false;
+  const next = await answer(w, { method: 'GET', url: `${ORIGIN}/golos-latin.woff2`, mode: 'cors', destination: 'font' });
+  assert.equal(await next?.text(), 'new font', 'the cache now holds the fresh copy');
+});
+
 test('service worker: without the network and without a cached page — an offline page, not an error', async () => {
   const w = await ready();
   w.caches.entries.clear(); // the browser evicted the cache

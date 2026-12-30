@@ -125,15 +125,20 @@ function formatAgo(ms, now = Date.now()) {
 
 // ─── Text ─────────────────────────────────────────────────────────────────────
 
-/** Paragraphs, ```…``` code blocks and `code` in a string — text nodes only. */
+/** Paragraphs, ```lang …``` code blocks (the language and a copy button in the header) and `code` in a string — text nodes only. */
 function renderRich(text) {
   const fragment = document.createDocumentFragment();
   const blocks = String(text ?? '').split('```');
   blocks.forEach((block, index) => {
     if (index % 2 === 1) {
       const newline = block.indexOf('\n');
+      const language = newline === -1 ? '' : block.slice(0, newline).trim();
       const code = newline === -1 ? block : block.slice(newline + 1);
-      fragment.append(el('pre', { class: 'codeblock' }, el('code', { text: code.replace(/\n$/, '') })));
+      const trimmed = code.replace(/\n$/, '');
+      fragment.append(el('div', { class: 'codeblock' }, [
+        language ? el('div', { class: 'codeblock-head' }, [el('span', { class: 'code-lang' }, language), copyButton(trimmed)]) : null,
+        el('pre', {}, el('code', { text: trimmed })),
+      ]));
       return;
     }
     for (const paragraph of block.split(/\n\s*\n/)) {
@@ -152,27 +157,25 @@ function inlineCode(text) {
   return fragment;
 }
 
-const TOOL_ICON = { completed: '✓', running: '⟳', error: '✕', pending: '◌' };
+const STATUS_LABEL = { busy: 'Running', waiting: 'Waiting for a reply', idle: 'Finished' };
 
-/** One line about a tool call: `bash · npm test · ✓ 12 s`. */
+/** One line about a tool call: the tool name, the best description available, the state, the duration. */
 function toolSummary(tool, state) {
   const metadata = state?.metadata ?? {};
   const input = state?.input ?? {};
   const candidate = state?.title || metadata.command || metadata.description || input.command || input.filePath || input.file_path || input.path
     || (typeof input === 'object' && Object.keys(input).length ? Object.keys(input).slice(0, 3).join(', ') : '');
   const summary = String(candidate).replace(/\s+/g, ' ').trim();
-  const status = TOOL_ICON[state?.status] ? state.status : 'pending';
+  const status = STATUS_ICON[state?.status] ? state.status : 'pending';
   const start = Number(state?.time?.start);
   const end = Number(state?.time?.end);
   const seconds = start && end ? `${Math.max(1, Math.round((end - start) / 1000))} s` : '';
-  return { status, text: `${tool} · ${summary.length > 60 ? `${summary.slice(0, 60)}…` : summary || '—'}`, seconds };
+  return { status, tool, text: summary.length > 200 ? `${summary.slice(0, 200)}…` : summary, seconds };
 }
-
-const STATUS_LABEL = { busy: 'Running', waiting: 'Waiting for a reply', idle: 'Finished' };
 
 /** The status label from the point of view of a session row. */
 function statusEl(row) {
-  const label = row.status === 'waiting' && row.pending > 1 ? `Waiting for a reply · ${row.pending}` : STATUS_LABEL[row.status] ?? row.status;
+  const label = row.status === 'waiting' && row.pending > 1 ? `Waiting for a reply (${row.pending})` : STATUS_LABEL[row.status] ?? row.status;
   return el('span', { class: `status status-${row.status}` }, label);
 }
 
@@ -266,26 +269,78 @@ function onVisible(refresh) {
   return () => document.removeEventListener('visibilitychange', listener);
 }
 
-// ─── Notifications ────────────────────────────────────────────────────────────
+// ─── Icons ────────────────────────────────────────────────────────────────────
 
-function materialIcon(d) {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  for (const [name, value] of Object.entries({ viewBox: '0 0 24 24', width: '20', height: '20', 'aria-hidden': 'true' })) svg.setAttribute(name, value);
-  const path = document.createElementNS(ns, 'path');
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** A filled 24×24 icon (one path, `currentColor`). */
+function icon(d, size = 20) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  for (const [name, value] of Object.entries({ viewBox: '0 0 24 24', width: String(size), height: String(size), 'aria-hidden': 'true' })) svg.setAttribute(name, value);
+  const path = document.createElementNS(SVG_NS, 'path');
   path.setAttribute('fill', 'currentColor');
   path.setAttribute('d', d);
   svg.append(path);
   return svg;
 }
 
-const BELL = 'M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2zm-2 1H8v-6c0-2.48 1.51-4.5 4-4.5s4 2.02 4 4.5v6z';
-const DOWNLOAD = 'M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z';
+const ICON = {
+  bell: 'M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2zm-2 1H8v-6c0-2.48 1.51-4.5 4-4.5s4 2.02 4 4.5v6z',
+  download: 'M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z',
+  plus: 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z',
+  chevronLeft: 'M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z',
+  chevronRight: 'M8.59 16.59 13.17 12 8.59 7.41 10 6l6 6-6 6z',
+  chevronDown: 'M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z',
+  send: 'M4 12l1.41 1.41L11 7.83V20h2V7.83l5.59 5.58L20 12l-8-8-8 8z',
+  completed: 'M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
+  error: 'M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
+  pending: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z',
+  running: 'M12 6v3l4-4-4-4v3c-4.42 0-8 3.58-8 8 0 1.57.46 3.03 1.24 4.26l1.46-1.46C7.25 14.97 7 14.01 7 13c0-3.31 2.69-6 6-6zm6.76 1.74-1.46 1.46C18.75 10.97 19 11.93 19 13c0 3.31-2.69 6-6 6v-3l-4 4 4 4v-3c4.42 0 8-3.58 8-8 0-1.57-.46-3.03-1.24-4.26z',
+};
+
+/** The state of a tool call as an icon. */
+const STATUS_ICON = { completed: ICON.completed, running: ICON.running, error: ICON.error, pending: ICON.pending };
+
+/** The Kilo logo (public/icon.svg): the yellow mark on a black square. */
+const KILO_MARK = 'M322 377H377V421H307.857L278 391.143V322H322V377ZM421 307.857L391.143 278H322V322L377 322V377H421V307.857ZM234 278H190V322H234V278ZM91 391.143L120.857 421H234V377H135V278H91V391.143ZM371.172 189.999V120.856L341.315 90.9995H278V135H327.172V189.999H278V233.999H421V189.999H371.172ZM135 91H91V233.999H135V184.5H190V233.999H234V184.5L190 140.5H135V91ZM234 91H190V140.5H234V91Z';
+
+function kiloMark(size, className = 'brand-mark') {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  for (const [name, value] of Object.entries({ viewBox: '0 0 512 512', width: String(size), height: String(size), 'aria-hidden': 'true', class: className })) svg.setAttribute(name, value);
+  const square = document.createElementNS(SVG_NS, 'path');
+  square.setAttribute('class', 'mark-square');
+  square.setAttribute('fill', '#000000');
+  square.setAttribute('d', 'M96 0H416Q512 0 512 96V416Q512 512 416 512H96Q0 512 0 416V96Q0 0 96 0Z');
+  const mark = document.createElementNS(SVG_NS, 'path');
+  mark.setAttribute('fill', '#ffdd00');
+  mark.setAttribute('d', KILO_MARK);
+  svg.append(square, mark);
+  return svg;
+}
+
+/** A text that goes to the clipboard; the button says "Copied" for a moment, or "Copy failed". */
+function copyButton(text, label = 'Copy') {
+  const copy = el('button', { class: 'copy', type: 'button' }, label);
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      copy.textContent = 'Copied';
+    } catch {
+      copy.textContent = 'Copy failed';
+    }
+    setTimeout(() => {
+      copy.textContent = label;
+    }, 1500);
+  });
+  return copy;
+}
+
+// ─── Notifications ────────────────────────────────────────────────────────────
 
 /** The "enable notifications" button — while permission is not requested yet (`default`); hidden after the browser answers. */
 function notificationButton() {
   if (notificationPermission() !== 'default') return null;
-  const button = el('button', { class: 'btn btn-ghost btn-bell', type: 'button', 'aria-label': 'Enable notifications', title: 'Notifications when a session finishes' }, materialIcon(BELL));
+  const button = el('button', { class: 'btn btn-ghost btn-icon', type: 'button', 'aria-label': 'Enable notifications', title: 'Notifications when a session finishes' }, icon(ICON.bell));
   button.addEventListener('click', () => {
     // the permission request may hang until the user answers — disable the button right away
     button.disabled = true;
@@ -310,7 +365,7 @@ window.addEventListener('appinstalled', () => installPrompt.dismiss());
 /** The "install app" button — while the browser offers the installation (see pwa.js); `signal` ends the watch when the list is closed. */
 function installButton(signal) {
   if (isStandalone()) return null;
-  const button = el('button', { class: 'btn btn-ghost btn-install', type: 'button', 'aria-label': 'Install app', title: 'Install as an app', hidden: !installPrompt.available }, materialIcon(DOWNLOAD));
+  const button = el('button', { class: 'btn btn-ghost btn-icon', type: 'button', 'aria-label': 'Install app', title: 'Install as an app', hidden: !installPrompt.available }, icon(ICON.download));
   installPrompt.onChange(() => {
     button.hidden = !installPrompt.available;
   }, { signal });
@@ -372,8 +427,9 @@ function showPin(message = '') {
     },
   }, [input, submit, error]);
   app.append(el('section', { class: 'pin-screen' }, [
+    kiloMark(72, 'pin-mark'),
     el('h1', {}, 'Kilo Remote'),
-    el('p', { class: 'muted' }, message || 'Enter the PIN printed in the terminal'),
+    el('p', { class: 'muted' }, message || 'Enter the PIN shown in VS Code or in the terminal'),
     form,
   ]));
   input.focus();
@@ -381,22 +437,45 @@ function showPin(message = '') {
 
 // ─── List ─────────────────────────────────────────────────────────────────────
 
+const STATUS_RANK = { waiting: 0, busy: 1 };
+
+/** Sessions that need the user come first — waiting, then running, then the rest; inside a group by update time. */
+function sortRows(rows) {
+  return [...rows].sort((a, b) => (STATUS_RANK[a.status] ?? 2) - (STATUS_RANK[b.status] ?? 2) || b.time.updated - a.time.updated);
+}
+
+/** "3 sessions, 1 needs a reply" — what a group holds, in plain words; the part about a reply is highlighted. */
+function drawCount(node, rows) {
+  const waiting = rows.filter((row) => row.status === 'waiting').length;
+  const running = rows.filter((row) => row.status === 'busy').length;
+  clear(node);
+  node.append(`${rows.length} ${plural(rows.length, ['session', 'sessions', 'sessions'])}`);
+  if (waiting) node.append(', ', el('span', { class: 'needs' }, `${waiting} ${plural(waiting, ['needs', 'need', 'need'])} a reply`));
+  else if (running) node.append(`, ${running} running`);
+}
+
 /** A list of rows updated in place: existing rows are kept, the order follows `rows`. */
 function renderRows(list, rows) {
   const existing = new Map([...list.children].map((li) => [li.dataset.id, li]));
   const keep = new Set();
   let cursor = null;
-  for (const row of rows) {
+  for (const row of sortRows(rows)) {
     keep.add(row.id);
     let li = existing.get(row.id);
     if (!li) li = el('li', { dataset: { id: row.id } }, el('a', { class: 'row' }));
     const link = li.firstChild;
     clear(link);
     link.setAttribute('href', `#/s?dir=${encodeURIComponent(row.dir)}&id=${encodeURIComponent(row.id)}`);
-    link.append(el('div', { class: 'row-main' }, [
-      el('span', { class: 'row-title' }, row.title || 'Untitled'),
-      el('span', { class: 'row-sub' }, [statusEl(row), el('span', {}, formatAgo(row.time.updated))]),
-    ]));
+    // the state is drawn by the CSS as the rail on the left edge
+    link.dataset.status = row.status;
+    const ago = formatAgo(row.time.updated);
+    link.append(
+      el('div', { class: 'row-main' }, [
+        el('span', { class: 'row-title' }, row.title || 'Untitled'),
+        el('span', { class: 'row-sub' }, [statusEl(row), el('span', { class: 'row-time-side' }, ago)]),
+      ]),
+      el('span', { class: 'row-time' }, ago),
+    );
     if (cursor) cursor.after(li);
     else if (list.firstChild !== li) list.prepend(li);
     cursor = li;
@@ -413,16 +492,22 @@ function renderList() {
   let generation = 0;
   const known = new Map();
   const offline = el('div', { class: 'offline', hidden: true }, 'No connection to the bridge');
-  const noInstances = el('p', { class: 'muted empty', hidden: true }, 'No Kilo instances found — open a VS Code window with the Kilo Code extension');
-  const groups = el('div', { class: 'groups' }, el('p', { class: 'muted' }, 'Loading…'));
+  const noInstances = el('div', { class: 'empty', hidden: true }, [
+    el('p', {}, el('strong', {}, 'No Kilo instances found')),
+    el('p', { class: 'muted' }, 'Open a VS Code window with the Kilo Code extension — the list updates on its own'),
+  ]);
+  const groups = el('div', { class: 'groups' }, el('p', { class: 'muted loading' }, 'Loading sessions…'));
   // ends the subscriptions of the header buttons when the list is closed
   const life = new AbortController();
   app.append(
     el('header', { class: 'topbar' }, [
-      el('h1', {}, 'Kilo Remote'),
+      el('a', { class: 'brand grow', href: '#/' }, [kiloMark(28), el('span', { class: 'brand-name' }, 'Kilo Remote')]),
       notificationButton(),
       installButton(life.signal),
-      el('button', { class: 'btn', type: 'button', onclick: () => { location.hash = '#/new'; } }, 'New session'),
+      el('button', { class: 'btn btn-primary btn-fab', type: 'button', 'aria-label': 'New session', onclick: () => { location.hash = '#/new'; } }, [
+        icon(ICON.plus),
+        el('span', { class: 'btn-label' }, 'New session'),
+      ]),
     ]),
     offline,
     noInstances,
@@ -433,18 +518,27 @@ function renderList() {
     let group = known.get(instance.directory);
     if (group) return group;
     const name = projectOf(instance.directory);
+    const count = el('p', { class: 'group-count' });
     const badge = el('span', { class: 'badge badge-offline', hidden: true }, 'Instance unavailable');
     const rows = el('ul', { class: 'rows', 'aria-label': `Sessions: ${name}` });
-    const empty = el('p', { class: 'muted empty', hidden: true }, 'No sessions');
+    const empty = el('div', { class: 'empty', hidden: true }, [
+      el('p', {}, 'No sessions in this workspace yet'),
+      el('a', { class: 'btn', href: '#/new' }, 'Start a session'),
+    ]);
     const error = el('p', { class: 'error-text', hidden: true });
     const section = el('section', { class: 'group' }, [
-      el('div', { class: 'group-head' }, [el('span', { class: 'group-name' }, name), el('span', { class: 'group-path muted' }, instance.directory), badge]),
+      el('div', { class: 'group-head' }, [
+        el('h2', { class: 'group-name' }, name),
+        el('span', { class: 'group-path' }, instance.directory),
+        count,
+        badge,
+      ]),
       error,
       rows,
       empty,
     ]);
     groups.append(section);
-    group = { section, badge, rows, empty, error };
+    group = { section, badge, rows, empty, error, count };
     known.set(instance.directory, group);
     return group;
   }
@@ -490,6 +584,7 @@ function renderList() {
       // finished sessions and sessions waiting for a reply — notify (transitions against the previous load)
       trackSessions(instance.directory, rows);
       renderRows(group.rows, rows.map((row) => ({ ...row, dir: instance.directory })));
+      drawCount(group.count, rows);
       group.empty.hidden = rows.length > 0;
       group.rows.hidden = rows.length === 0;
     }
@@ -521,18 +616,10 @@ function permissionCard(dir, item, onDone) {
   }
   const note = el('input', { class: 'input', placeholder: 'Note for the agent (optional)', 'aria-label': 'Note for the agent' });
   const buttons = [['once', 'Allow', 'btn-primary'], ['always', 'Always allow', ''], ['reject', 'Reject', 'btn-danger']];
-  return el('section', { class: 'card card-pending', 'aria-label': 'Permission required' }, [
-    el('div', { class: 'card-title' }, 'Permission required'),
-    el('div', { class: 'perm-line' }, [
-      el('span', { class: 'perm-name' }, String(item.permission ?? 'action')),
-      Array.isArray(item.patterns) && item.patterns.length ? el('span', { class: 'perm-patterns' }, item.patterns.join('  ')) : null,
-    ]),
-    details.length ? el('dl', { class: 'details' }, details) : null,
-    note,
-    el('div', { class: 'card-actions' }, buttons.map(([reply, label, cls]) => el('button', {
-      class: `btn ${cls}`,
-      type: 'button',
-      onclick: async (e) => {
+  const actions = buttons.map(([reply, label, cls]) => el('button', {
+    class: `btn ${cls}`,
+    type: 'button',
+    onclick: async (e) => {
         e.target.disabled = true;
         try {
           await api('/api/permission', { method: 'POST', body: { dir, requestId: item.id, reply, message: note.value.trim() || undefined } });
@@ -541,8 +628,24 @@ function permissionCard(dir, item, onDone) {
           if (err.status !== 401) toast(err.message, true);
           e.target.disabled = false;
         }
-      },
-    }, label))),
+    },
+  }, label));
+  // Enter on the note field answers like the primary button ("Allow")
+  note.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      actions[0]?.click();
+    }
+  });
+  return el('section', { class: 'card card-pending', 'aria-label': 'Permission required' }, [
+    el('div', { class: 'card-title' }, 'Permission required'),
+    el('div', { class: 'perm-line' }, [
+      el('span', { class: 'perm-name' }, String(item.permission ?? 'action')),
+      Array.isArray(item.patterns) && item.patterns.length ? el('span', { class: 'perm-patterns' }, item.patterns.join('  ')) : null,
+    ]),
+    details.length ? el('dl', { class: 'details' }, details) : null,
+    note,
+    el('div', { class: 'card-actions' }, actions),
   ]);
 }
 
@@ -618,7 +721,7 @@ function questionCard(dir, item, onDone) {
     },
   }, 'Skip');
   return el('section', { class: 'card card-pending', 'aria-label': 'Agent question' }, [
-    el('div', { class: 'card-title' }, 'Question'),
+    el('div', { class: 'card-title' }, 'The agent has a question'),
     blocks,
     el('div', { class: 'card-actions' }, [answerButton, skip]),
   ]);
@@ -626,18 +729,6 @@ function questionCard(dir, item, onDone) {
 
 /** Expanded tool row: the input as JSON and the output as text, with a "Copy" button. */
 function toolBody(state) {
-  const copy = el('button', { class: 'btn', type: 'button' }, 'Copy');
-  copy.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(String(state?.output ?? ''));
-      copy.textContent = 'Copied';
-    } catch {
-      copy.textContent = 'Copy failed';
-    }
-    setTimeout(() => {
-      copy.textContent = 'Copy';
-    }, 1500);
-  });
   let input;
   try {
     input = JSON.stringify(state?.input ?? {}, null, 2);
@@ -649,12 +740,12 @@ function toolBody(state) {
     el('pre', {}, el('code', {}, input)),
     el('div', { class: 'label' }, 'Output'),
     el('pre', { class: 'tool-output' }, String(state?.output ?? '')),
-    el('div', { class: 'copy-row' }, copy),
+    el('div', { class: 'copy-row' }, copyButton(String(state?.output ?? ''))),
   ]);
 }
 
-/** Conversation: user bubbles on the right, assistant on the left; tools and reasoning are collapsed. */
-function renderTranscript(container, messages, expanded) {
+/** Conversation: user bubbles on the right, assistant text on the left; tools and reasoning are collapsed. */
+function renderTranscript(container, messages, expanded, scrolledFromBottom) {
   const nearBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 80;
   clear(container);
   for (const message of messages) {
@@ -666,21 +757,24 @@ function renderTranscript(container, messages, expanded) {
       if (part.type === 'text' && typeof part.text === 'string') {
         article.append(el('div', { class: 'bubble' }, renderRich(part.text)));
       } else if (part.type === 'reasoning' && typeof part.text === 'string' && part.text.trim()) {
-        article.append(toggle(part.id, `Reasoning · ${part.text.length} chars`, el('div', { class: 'toggle-body' }, el('p', { class: 'para' }, part.text)), expanded, '', null));
+        const words = part.text.split(/\s+/).filter(Boolean).length;
+        article.append(toggle(part.id, [el('span', { class: 'tool-name' }, 'Reasoning'), el('span', { class: 'toggle-text muted' }, `${words} ${plural(words, ['word', 'words', 'words'])}`)], el('div', { class: 'toggle-body' }, el('p', { class: 'para' }, part.text)), expanded));
       } else if (part.type === 'tool') {
         const summary = toolSummary(String(part.tool ?? 'tool'), part.state);
-        const icon = el('span', { class: `tool-icon tool-icon-${summary.status}`, 'aria-hidden': 'true' }, TOOL_ICON[summary.status]);
-        article.append(toggle(part.id, summary.text, toolBody(part.state), expanded, summary.seconds, icon));
+        const mark = el('span', { class: `tool-icon tool-icon-${summary.status}` }, icon(STATUS_ICON[summary.status], 16));
+        article.append(toggle(part.id, [mark, el('span', { class: 'tool-name' }, summary.tool), el('span', { class: 'toggle-text' }, summary.text)], toolBody(part.state), expanded, summary.seconds));
       }
     }
     if (article.childNodes.length) container.append(article);
   }
-  if (nearBottom) window.scrollTo(0, document.documentElement.scrollHeight);
+  // the reader was at the end of the conversation — follow it; `scrolledFromBottom()` (the session screen) decides
+  if (nearBottom) scrolledFromBottom?.();
 }
 
-function toggle(id, text, body, expanded, seconds, icon) {
+/** A collapsible row: `title` nodes in the summary, `body` inside; `seconds` is shown at the right. */
+function toggle(id, title, body, expanded, seconds = '') {
   const details = el('details', { class: 'toggle' }, [
-    el('summary', {}, [icon, el('span', { class: 'toggle-text' }, text), seconds ? el('span', { class: 'tool-duration' }, seconds) : null]),
+    el('summary', {}, [el('span', { class: 'toggle-chevron' }, icon(ICON.chevronRight, 16)), ...title, seconds ? el('span', { class: 'tool-duration muted' }, seconds) : null]),
     body,
   ]);
   details.open = expanded.has(id);
@@ -706,19 +800,34 @@ function renderSession(dir, id) {
   const status = el('span', { class: 'status' }, '');
   const abort = el('button', { class: 'btn btn-danger', type: 'button', disabled: true }, 'Stop');
   const pending = el('div', { class: 'pending' });
-  const transcript = el('div', { class: 'transcript' }, el('p', { class: 'muted' }, 'Loading…'));
-  const textarea = el('textarea', { class: 'input', rows: '1', placeholder: 'Prompt…', 'aria-label': 'Prompt' });
-  const send = el('button', { class: 'btn btn-primary', type: 'submit', disabled: true }, 'Send');
+  const transcript = el('div', { class: 'transcript' }, el('p', { class: 'muted loading' }, 'Loading the conversation…'));
+  const textarea = el('textarea', { class: 'input', rows: '1', placeholder: 'Write a prompt', 'aria-label': 'Prompt' });
+  const sendLabel = el('span', { class: 'btn-label' }, 'Send');
+  const send = el('button', { class: 'btn btn-primary btn-fab', type: 'submit', disabled: true, 'aria-label': 'Send prompt' }, [icon(ICON.send), sendLabel]);
+  // the agent waits for a reply while its card is out of view — the bar under the header leads to the card
+  const pendingJump = el('button', { class: 'pending-jump', type: 'button', hidden: true, onclick: () => pending.scrollIntoView({ block: 'start', behavior: 'smooth' }) }, [
+    el('span', {}, 'The agent is waiting for your reply'),
+    el('strong', {}, 'Show'),
+  ]);
+  // the conversation moved on while the page is scrolled up
+  const latest = el('button', { class: 'jump-latest', type: 'button', hidden: true, onclick: () => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' }) }, [
+    icon(ICON.chevronDown, 16),
+    'Latest',
+  ]);
   app.append(
     el('header', { class: 'topbar session-bar' }, [
-      el('a', { class: 'btn btn-ghost', href: '#/' }, '← List'),
+      el('a', { class: 'btn btn-ghost btn-icon btn-back', href: '#/', 'aria-label': 'Back to sessions' }, [icon(ICON.chevronLeft), el('span', { class: 'btn-label' }, 'Sessions')]),
       el('div', { class: 'session-head' }, [title, el('div', { class: 'session-sub' }, status)]),
       abort,
     ]),
     offline,
+    pendingJump,
     el('main', { class: 'session-body' }, [pending, transcript]),
     el('form', { class: 'composer', onsubmit: submitPrompt }, [textarea, send]),
+    latest,
   );
+  // the prompt field is ready for typing on a desktop; on a phone the keyboard stays closed until a tap
+  if (window.matchMedia('(pointer: fine)').matches) textarea.focus();
 
   function grow() {
     textarea.style.height = 'auto';
@@ -732,7 +841,7 @@ function renderSession(dir, id) {
   function updateControls() {
     const blocked = sending || aborting || (row && row.status !== 'idle');
     send.disabled = blocked || !textarea.value.trim();
-    send.textContent = sending ? 'Sending…' : 'Send';
+    sendLabel.textContent = sending ? 'Sending…' : 'Send';
     textarea.disabled = sending;
     abort.disabled = aborting || !row || row.status === 'idle';
     abort.textContent = aborting ? 'Stopping…' : 'Stop';
@@ -744,9 +853,33 @@ function renderSession(dir, id) {
     status.className = 'status';
     if (row) {
       status.className = `status status-${row.status}`;
-      status.textContent = row.status === 'waiting' && row.pending > 1 ? `Waiting for a reply · ${row.pending}` : STATUS_LABEL[row.status] ?? row.status;
+      status.textContent = row.status === 'waiting' && row.pending > 1 ? `Waiting for a reply (${row.pending})` : STATUS_LABEL[row.status] ?? row.status;
     }
     updateControls();
+  }
+
+  // is the pending area on screen? while it is not and there is something to answer, the bar under the header shows up
+  let pendingInView = true;
+  const pendingObserver = new IntersectionObserver(([entry]) => {
+    pendingInView = entry.isIntersecting;
+    drawPendingJump();
+  }, { rootMargin: '-60px 0px 0px 0px' });
+  pendingObserver.observe(pending);
+
+  function drawPendingJump() {
+    pendingJump.hidden = pendingInView || !pending.hasChildNodes();
+  }
+
+  // where the page must land once the current round of updates (the cards, the messages) is drawn:
+  // a card that just appeared wins over following the end of the conversation
+  let scrollTarget = null;
+
+  function settle() {
+    const target = scrollTarget;
+    scrollTarget = null;
+    if (target === 'pending') pending.scrollIntoView({ block: 'start' });
+    else if (target === 'bottom') window.scrollTo(0, document.documentElement.scrollHeight);
+    drawLatest();
   }
 
   function drawPending(data) {
@@ -759,8 +892,12 @@ function renderSession(dir, id) {
     clear(pending);
     for (const item of permissions) pending.append(permissionCard(dir, item, onAnswered));
     for (const item of questions) pending.append(questionCard(dir, item, onAnswered));
-    // a new question or permission — scroll the card into view; it matters more than the conversation
-    if (appeared) pending.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    drawPendingJump();
+    // a new question or permission — bring the card into view; it matters more than the conversation
+    if (appeared) {
+      scrollTarget = 'pending';
+      requestAnimationFrame(settle);
+    }
   }
 
   // status request sequence: a response overlapped by a newer request is ignored (also for the tracker — otherwise
@@ -814,12 +951,33 @@ function renderSession(dir, id) {
     }
   }
 
+  // "Latest" shows up when the page is scrolled away from the end of a conversation that keeps growing
+  const scrolledAway = () => window.scrollY + window.innerHeight < document.documentElement.scrollHeight - 240;
+  const drawLatest = () => {
+    latest.hidden = !scrolledAway();
+  };
+  window.addEventListener('scroll', drawLatest, { passive: true });
+
+  textarea.addEventListener('keydown', (e) => {
+    // Enter sends the prompt, Shift+Enter is a newline
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      if (!send.disabled) textarea.form?.requestSubmit();
+    }
+  });
+
   async function loadMessages() {
     try {
       const messages = await api(`/api/messages?dir=${dirEnc}&id=${idEnc}`);
       if (closed) return;
       offline.hidden = true;
-      if (Array.isArray(messages)) renderTranscript(transcript, messages, expanded);
+      if (Array.isArray(messages)) {
+        renderTranscript(transcript, messages, expanded, () => {
+          if (!scrollTarget) scrollTarget = 'bottom';
+          requestAnimationFrame(settle);
+        });
+      }
+      drawLatest();
     } catch (err) {
       if (!closed && err.status !== 401) toast(err.message, true);
     }
@@ -918,6 +1076,9 @@ function renderSession(dir, id) {
     close() {
       closed = true;
       stopVisibility();
+      window.removeEventListener('scroll', drawLatest);
+      pendingObserver.disconnect();
+      latest.remove();
     },
   };
 }
@@ -927,16 +1088,23 @@ function renderSession(dir, id) {
 function renderNew() {
   let closed = false;
   const select = el('select', { class: 'input', 'aria-label': 'Kilo instance' });
-  const title = el('input', { class: 'input', placeholder: 'Title (optional)', 'aria-label': 'Title' });
-  const prompt = el('textarea', { class: 'input', rows: '4', placeholder: 'First prompt', 'aria-label': 'First prompt' });
-  const create = el('button', { class: 'btn btn-primary', type: 'submit', disabled: true }, 'Create');
+  const title = el('input', { class: 'input', placeholder: 'For example: fix the failing test', 'aria-label': 'Title' });
+  const prompt = el('textarea', { class: 'input', rows: '5', placeholder: 'Describe what the agent should do', 'aria-label': 'First prompt' });
+  const create = el('button', { class: 'btn btn-primary', type: 'submit', disabled: true }, 'Create session');
   const error = el('p', { class: 'error-text', hidden: true });
-  const instanceLine = el('div', { class: 'muted' }, 'Loading instances…');
+  const instanceLine = el('p', { class: 'field-hint' }, 'Loading instances…');
+  const field = (label, control, hint) => el('div', { class: 'field' }, [el('label', { class: 'field-label', for: control.id }, label), control, hint]);
+  select.id = 'new-session-instance';
+  title.id = 'new-session-title';
+  prompt.id = 'new-session-prompt';
   prompt.addEventListener('input', () => {
     create.disabled = !prompt.value.trim() || !select.value;
   });
   app.append(
-    el('header', { class: 'topbar' }, [el('a', { class: 'btn btn-ghost', href: '#/' }, '← List'), el('h1', {}, 'New session')]),
+    el('header', { class: 'topbar' }, [
+      el('a', { class: 'btn btn-ghost btn-icon btn-back', href: '#/', 'aria-label': 'Back to sessions' }, [icon(ICON.chevronLeft), el('span', { class: 'btn-label' }, 'Sessions')]),
+      el('h1', { class: 'grow' }, 'New session'),
+    ]),
     el('form', {
       class: 'form',
       onsubmit: async (e) => {
@@ -960,11 +1128,17 @@ function renderNew() {
             error.textContent = err.message;
             error.hidden = false;
           }
-          create.textContent = 'Create';
+          create.textContent = 'Create session';
           create.disabled = !prompt.value.trim();
         }
       },
-    }, [instanceLine, select, el('label', {}, ['Title', title]), el('label', {}, ['First prompt', prompt]), create, error]),
+    }, [
+      field('Workspace', select, instanceLine),
+      field('Title', title, el('p', { class: 'field-hint' }, 'Optional — the agent names the session from the prompt')),
+      field('First prompt', prompt),
+      create,
+      error,
+    ]),
   );
 
   void (async () => {
@@ -972,7 +1146,7 @@ function renderNew() {
       const instances = (await api('/api/instances')).filter((instance) => instance.alive !== false);
       if (closed) return;
       if (!instances.length) {
-        instanceLine.textContent = 'No available Kilo instances';
+        instanceLine.textContent = 'No available Kilo instances — open a VS Code window with the Kilo Code extension';
         select.hidden = true;
         return;
       }
@@ -980,8 +1154,9 @@ function renderNew() {
         select.append(el('option', { value: instance.directory }, projectOf(instance.directory)));
       }
       select.hidden = instances.length === 1;
-      instanceLine.textContent = instances.length === 1 ? `Instance: ${select.textContent}` : '';
+      instanceLine.textContent = instances.length === 1 ? select.textContent : '';
       create.disabled = !prompt.value.trim();
+      if (window.matchMedia('(pointer: fine)').matches) prompt.focus();
     } catch (err) {
       if (!closed && err.status !== 401) instanceLine.textContent = err.message;
     }

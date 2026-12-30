@@ -1,7 +1,7 @@
 /**
  * Bridge HTTP server (`node:http` only).
  *
- * Static files (`/`, `app.js`, `style.css`, the manifest, the service worker, the icons) — without auth: the page asks for the PIN itself.
+ * Static files (`/`, `app.js`, `style.css`, the fonts, the manifest, the service worker, the icons) — without auth: the page asks for the PIN itself.
  * Everything else is `/api/*`: a cookie with a session token (except `POST /api/pin`); POST accepts only
  * `Content-Type: application/json`, and if `Origin` is present it must match `Host` (otherwise 403).
  * The instance directory (`dir`) is accepted only from the discovered ones — otherwise 404.
@@ -37,6 +37,7 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.json': 'application/json; charset=utf-8',
+  '.woff2': 'font/woff2',
 };
 
 const CSP = "default-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";

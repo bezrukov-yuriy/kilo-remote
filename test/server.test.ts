@@ -478,6 +478,19 @@ test('PWA: the page, the manifest, the icons and the service worker agree', asyn
 
     // the iOS home screen icon
     assert.deepEqual(dimensions((await get('/apple-touch-icon.png')).bytes), [180, 180]);
+
+    // the self-hosted font (Golos Text): the MIME type the browser requires, and every file the stylesheet refers to exists
+    for (const font of ['/golos-latin.woff2', '/golos-cyrillic.woff2']) {
+      const reply = await get(font);
+      assert.equal(reply.status, 200, font);
+      assert.equal(reply.type, 'font/woff2', font);
+      assert.equal(reply.bytes.subarray(0, 4).toString('ascii'), 'wOF2', `${font} is a WOFF2 file`);
+    }
+    const css = (await get('/style.css')).bytes.toString('utf8');
+    assert.ok(css.includes("'Golos Text'"), 'the font family is used');
+    for (const [, file] of css.matchAll(/url\('\.\/([^']+)'\)/g)) {
+      assert.equal((await get(`/${file}`)).status, 200, `style.css refers to ${file}`);
+    }
   } finally {
     await closeHarness(h);
   }

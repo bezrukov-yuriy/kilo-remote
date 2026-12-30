@@ -7,7 +7,7 @@
  * cached; the shell is public anyway (the page asks for the PIN itself).
  *
  * Strategies: navigations, scripts and styles — network first (the bridge serves them with
- * `no-cache`), the cache is only the fallback; images and the manifest — stale-while-revalidate.
+ * `no-cache`); images, the manifest and the fonts — stale-while-revalidate.
  * The cache is filled when the worker is installed; a changed sw.js installs afresh and replaces it.
  */
 const CACHE = 'kilo-remote-shell-v1';
@@ -19,6 +19,9 @@ const SHELL = [
   './notify.js',
   './pwa.js',
   './style.css',
+  './golos-latin.woff2',
+  './golos-cyrillic.woff2',
+  './golos-latin-ext.woff2',
   './manifest.webmanifest',
   './icon.svg',
   './icon-32.png',
@@ -63,7 +66,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(networkFirst(PAGE_URL, request).catch(offlinePage));
     return;
   }
-  if (request.destination === 'image' || request.destination === 'manifest') {
+  if (request.destination === 'image' || request.destination === 'manifest' || request.destination === 'font') {
     // the network request starts right here: `waitUntil` must be called while the event is dispatched
     const revalidating = revalidate(request);
     event.respondWith(cached(request.url, revalidating));

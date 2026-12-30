@@ -1,6 +1,6 @@
 # Kilo Remote
 
-[![Version](https://img.shields.io/badge/version-0.1.0-blue)](https://github.com/bezrukov-yuriy/kilo-remote/blob/master/release/kilo-remote-0.1.0.vsix?raw=true)
+[![Version](https://img.shields.io/badge/version-0.2.0-blue)](https://github.com/bezrukov-yuriy/kilo-remote/blob/master/release/kilo-remote-0.2.0.vsix?raw=true)
 [![VS Code](https://img.shields.io/badge/VS%20Code-%E2%89%A51.105-0098D7?logo=visualstudiocode&logoColor=white)](https://code.visualstudio.com/)
 [![Kilo Code](https://img.shields.io/badge/Kilo%20Code-tested%20on%207.11.3-FF005D)](https://github.com/Kilo-Org/kilo-code)
 [![Platform](https://img.shields.io/badge/platform-Linux%20%C2%B7%20WSL%20%C2%B7%20Remote-4C1)](#-network-access)
@@ -33,29 +33,29 @@ Kilo Remote patches nothing in VS Code or Kilo Code: it is a second client of th
 
 ## 🧩 VS Code extension
 
-> 📥 **[Download kilo-remote-0.1.0.vsix](https://github.com/bezrukov-yuriy/kilo-remote/blob/master/release/kilo-remote-0.1.0.vsix?raw=true)** — the ready-to-install build from the [`release/`](release/) folder of this repository. It is self-contained: no runtime dependencies, no terminal and no Node.js setup on your side.
+> 📥 **[Download kilo-remote-0.2.0.vsix](https://github.com/bezrukov-yuriy/kilo-remote/blob/master/release/kilo-remote-0.2.0.vsix?raw=true)** — the ready-to-install build from the [`release/`](release/) folder of this repository. It is self-contained: no runtime dependencies, no terminal and no Node.js setup on your side.
 
 The extension is the main form of Kilo Remote: install it once, and the web server starts together with VS Code. A notification shows the PIN and the URL; the status bar item `$(radio-tower) Kilo Remote :4180` opens the **Kilo Remote** panel with everything you need to connect a browser.
 
 | Step | Action |
 |------|--------|
-| 1️⃣ Install | In VS Code: **Extensions** view → `⋯` → **Install from VSIX…** → pick the downloaded file. Or once from any terminal: `code --install-extension kilo-remote-0.1.0.vsix` |
+| 1️⃣ Install | In VS Code: **Extensions** view → `⋯` → **Install from VSIX…** → pick the downloaded file. Or once from any terminal: `code --install-extension kilo-remote-0.2.0.vsix` |
 | 2️⃣ Run | Nothing to do — the server starts automatically (`kilo-remote.autoStart` is on by default) and the startup notification shows the PIN and the URL |
 | 3️⃣ Open | **Kilo Remote: Open in Browser** for `http://localhost:4180`, or **Kilo Remote: Copy Access URL** (`http://<IP>:4180`) for another device in the same network |
 | 4️⃣ Sign in | Enter the 6-digit PIN from the panel once per browser; the browser stays signed in for 30 days |
 
 The VSIX file can simply be passed on to other people. **Requirements:** VS Code ≥ 1.105 (same as Kilo Code itself) and Linux or WSL — the extension runs on the same side as Kilo Code (`extensionKind: workspace`), so in a Remote window (SSH, WSL, containers) it is installed on the remote side automatically.
 
-**Building the VSIX yourself:** `npm ci && npm run vsix` produces `release/kilo-remote-<version>.vsix` (esbuild bundles all TypeScript into `dist/extension.js`, `vsce` packs it together with `public/` and the extension icon `images/icon.png`). Project dependencies are devDependencies only — for the build, the type check and packaging.
+**Building the VSIX yourself:** `npm ci && npm run vsix` produces `release/kilo-remote-<version>.vsix` (esbuild bundles all TypeScript into `dist/extension.js`, `vsce` packs it together with `public/`, the extension icon `images/icon.png` and the font license in `licenses/`). Project dependencies are devDependencies only — for the build, the type check and packaging.
 
 ## ✨ Features
 
 | | |
 |---|---|
-| 📋 | **Session list across all VS Code windows** with live statuses: `busy` — the agent is working, `waiting` — it needs a permission or an answer, `idle` — it is waiting for a prompt |
-| 💬 | **Conversation view** with tool calls |
+| 📋 | **Session list across all VS Code windows** with live statuses: `busy` — the agent is working, `waiting` — it needs a permission or an answer, `idle` — it is waiting for a prompt. The state is the colored rail on the row; sessions that need you come first, and the line under the project name says how many need a reply |
+| 💬 | **Conversation view** with tool calls and reasoning as collapsible rows, code blocks with a language and a Copy button; `Enter` sends a prompt (`Shift+Enter` is a newline), a "Latest" button returns to the end of a long conversation |
 | ✍️ | **New session** with a title and a first prompt; send prompts to running sessions; stop a running turn |
-| 🔐 | **Permission requests and agent questions** — Allow, Always allow or Reject; answer the agent's questions right from the browser |
+| 🔐 | **Permission requests and agent questions** — Allow, Always allow or Reject; answer the agent's questions right from the browser. While a request is waiting and its card is out of view, a bar under the header leads back to it |
 | 🔔 | **Notifications** when an agent finishes or needs your input — across all windows at once |
 | 📱 | **Installable app (PWA)** — installed from the browser onto a desktop, phone or tablet: its own window and a home-screen icon; the app opens even while the bridge is down |
 | 🪟 | **Multiple windows** — sessions are grouped by project; windows appear and disappear on the fly |
@@ -83,7 +83,7 @@ Details and firewall notes: [Network access](#-network-access).
 - [How it works](#-how-it-works)
 - [Network access](#-network-access)
 - [Bridge API](#bridge-api)
-- [systemd unit (CLI only)](#-systemd-unit-optional-cli-only) · [Security](#-security) · [Verification](#-verification) · [Limitations](#-limitations) · [Project structure](#-project-structure)
+- [systemd unit (CLI only)](#-systemd-unit-optional-cli-only) · [Security](#-security) · [Verification](#-verification) · [Limitations](#-limitations) · [Project structure](#-project-structure) · [Third-party licenses](#-third-party-licenses)
 
 ## 🧰 Commands
 
@@ -268,7 +268,7 @@ Two windows with different directories, notifications about completion and quest
 
 Extension: `test/bridge.test.ts` verifies the bridge start as a whole (`startBridge` life cycle: port, PIN, sessions survive a restart, `EADDRINUSE`, reset), `test/panel.test.ts` — the panel HTML (CSP with nonce, escaping, buttons by status) and webview message parsing. `npm run smoke` runs the built `dist/extension.js` under Node with the `vscode` module replaced by a mock (`scripts/vscode-mock.mjs`): activation with autostart, page and API respond, the panel shows the PIN, start/stop commands, `deactivate` frees the port. In live VS Code (Remote-WSL, Kilo Code 7.11.3) the following was verified: VSIX installation via `code --install-extension`, autostart in the extension host (`0.0.0.0:4180`), the page, static files and `401` without a cookie.
 
-PWA: `test/sw.test.ts` runs the service worker under Node with a mocked Cache storage and a `fetch` over the real `public/` — the shell is cached on install and the caches of old versions are removed on activate; `/api/*`, other origins and non-GET requests are never touched; the page and the code are network-first (the cache without a network), images are stale-while-revalidate, a navigation with nothing cached gets an offline page. `test/pwa.test.ts` — the install prompt (`beforeinstallprompt` is captured once and offered once) and the registration of the worker. `test/server.test.ts` checks that the page, the manifest, the icons (PNG sizes as declared) and `sw.js` (a JavaScript MIME type) are served and agree with each other.
+PWA: `test/sw.test.ts` runs the service worker under Node with a mocked Cache storage and a `fetch` over the real `public/` — the shell is cached on install and the caches of old versions are removed on activate; `/api/*`, other origins and non-GET requests are never touched; the page and the code are network-first (the cache without a network), images and the fonts are stale-while-revalidate, a navigation with nothing cached gets an offline page. `test/pwa.test.ts` — the install prompt (`beforeinstallprompt` is captured once and offered once) and the registration of the worker. `test/server.test.ts` checks that the page, the manifest, the icons (PNG sizes as declared), the font files and `sw.js` (a JavaScript MIME type) are served and agree with each other.
 
 </details>
 
@@ -310,8 +310,13 @@ kilo-remote/
 │   └── probe.ts        read-only probe of the live server (CLI and extension command)
 ├── scripts/             smoke check of the bundle (vscode-mock.mjs, loader, smoke-extension.mjs); make-icons.mjs — renders the PNG icons (`npm run icons`)
 ├── dist/               extension build (git-ignored): extension.js — esbuild ESM bundle
-├── public/             web app (vanilla ES modules, no innerHTML): app.js, notify.js (notifications), pwa.js (service worker registration, install button), sw.js (service worker); icons: icon.svg (the logo), icon-32/192/512.png, icon-maskable-192/512.png, apple-touch-icon.png
+├── public/             web app (vanilla ES modules, no innerHTML): app.js, notify.js (notifications), pwa.js (service worker registration, install button), sw.js (service worker), style.css (the design: the colors of the Kilo logo, dark/light theme); the Golos Text font (golos-latin/cyrillic/latin-ext.woff2); icons: icon.svg (the logo), icon-32/192/512.png, icon-maskable-192/512.png, apple-touch-icon.png
+├── licenses/           third-party licenses: golos-text-OFL.txt (SIL OFL 1.1)
 └── test/               node --test: /proc fixtures, PIN/tokens, fake kilo serve, status tracker, whole bridge, panel, service worker (sw.test.ts), install prompt (pwa.test.ts)
 ```
 
 State is only `~/.config/kilo-remote/sessions.json` (hashes of device tokens) and the explicit-stop marker `stopped.json` (extension); `XDG_CONFIG_HOME` is respected. The PIN is never written to files.
+
+## 📄 Third-party licenses
+
+The web app is set in [Golos Text](https://github.com/googlefonts/golos-text) — Copyright 2019 The Golos Text Project Authors, licensed under the SIL Open Font License, Version 1.1. The font files (`public/golos-*.woff2`) are bundled in the VSIX together with the license text (`licenses/golos-text-OFL.txt`).

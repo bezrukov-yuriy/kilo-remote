@@ -1,4 +1,4 @@
-# Only the built bundle (dist/), the web app (public/), the extension icon (images/icon.png) and the manifest with README go into the VSIX.
+# Only the built bundle (dist/), the web app (public/), the extension icon (images/icon.png), the manifest with README and the third-party licenses (licenses/) go into the VSIX.
 # There are no runtime dependencies: esbuild inlines all TypeScript into a single file.
 release/**
 .vscode/**
