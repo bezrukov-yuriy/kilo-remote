@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "private": true,
   "publisher": "kilo-remote",
+  "icon": "images/icon.png",
   "repository": {
     "type": "git",
     "url": "https://github.com/bezrukov-yuriy/kilo-remote.git"
@@ -78,6 +79,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --format=esm --platform=node --target=node20 --external:vscode --sourcemap",
     "watch": "npm run build -- --watch",
+    "icons": "node scripts/make-icons.mjs",
     "smoke": "node scripts/smoke-extension.mjs",
     "vsix": "npm run build && mkdir -p release && vsce package --allow-missing-repository --out release"
   },

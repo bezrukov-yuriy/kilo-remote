@@ -8,9 +8,11 @@
  * so the page re-fetches data (the list at most every 500 ms, messages at most every 1000 ms).
  * Notifications about finished turns and agent questions live in notify.js: both screens pass
  * the re-read statuses there; events from other instances (a second VS Code window) are tracked too.
+ * Installation as an app (the service worker and the "Install app" button) lives in pwa.js.
  */
 
 import { announce, notificationPermission, projectOf, requestNotifications, toast, trackSessions } from './notify.js';
+import { createInstallPrompt, isStandalone, registerServiceWorker } from './pwa.js';
 
 const app = document.getElementById('app');
 
@@ -266,21 +268,24 @@ function onVisible(refresh) {
 
 // ─── Notifications ────────────────────────────────────────────────────────────
 
-function bellIcon() {
+function materialIcon(d) {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
   for (const [name, value] of Object.entries({ viewBox: '0 0 24 24', width: '20', height: '20', 'aria-hidden': 'true' })) svg.setAttribute(name, value);
   const path = document.createElementNS(ns, 'path');
   path.setAttribute('fill', 'currentColor');
-  path.setAttribute('d', 'M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2zm-2 1H8v-6c0-2.48 1.51-4.5 4-4.5s4 2.02 4 4.5v6z');
+  path.setAttribute('d', d);
   svg.append(path);
   return svg;
 }
 
+const BELL = 'M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2zm-2 1H8v-6c0-2.48 1.51-4.5 4-4.5s4 2.02 4 4.5v6z';
+const DOWNLOAD = 'M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z';
+
 /** The "enable notifications" button — while permission is not requested yet (`default`); hidden after the browser answers. */
 function notificationButton() {
   if (notificationPermission() !== 'default') return null;
-  const button = el('button', { class: 'btn btn-ghost btn-bell', type: 'button', 'aria-label': 'Enable notifications', title: 'Notifications when a session finishes' }, bellIcon());
+  const button = el('button', { class: 'btn btn-ghost btn-bell', type: 'button', 'aria-label': 'Enable notifications', title: 'Notifications when a session finishes' }, materialIcon(BELL));
   button.addEventListener('click', () => {
     // the permission request may hang until the user answers — disable the button right away
     button.disabled = true;
@@ -290,6 +295,27 @@ function notificationButton() {
         : result === 'denied' ? 'Notifications are blocked — allow them in the site settings' : 'The browser does not support notifications; on-page messages remain');
       button.remove();
     });
+  });
+  return button;
+}
+
+// ─── Install as an app ────────────────────────────────────────────────────────
+
+// the service worker (installation, the shell without the bridge); the native install dialog arrives as an event
+void registerServiceWorker();
+const installPrompt = createInstallPrompt();
+window.addEventListener('beforeinstallprompt', (event) => installPrompt.capture(event));
+window.addEventListener('appinstalled', () => installPrompt.dismiss());
+
+/** The "install app" button — while the browser offers the installation (see pwa.js); `signal` ends the watch when the list is closed. */
+function installButton(signal) {
+  if (isStandalone()) return null;
+  const button = el('button', { class: 'btn btn-ghost btn-install', type: 'button', 'aria-label': 'Install app', title: 'Install as an app', hidden: !installPrompt.available }, materialIcon(DOWNLOAD));
+  installPrompt.onChange(() => {
+    button.hidden = !installPrompt.available;
+  }, { signal });
+  button.addEventListener('click', () => {
+    void installPrompt.prompt();
   });
   return button;
 }
@@ -389,10 +415,13 @@ function renderList() {
   const offline = el('div', { class: 'offline', hidden: true }, 'No connection to the bridge');
   const noInstances = el('p', { class: 'muted empty', hidden: true }, 'No Kilo instances found — open a VS Code window with the Kilo Code extension');
   const groups = el('div', { class: 'groups' }, el('p', { class: 'muted' }, 'Loading…'));
+  // ends the subscriptions of the header buttons when the list is closed
+  const life = new AbortController();
   app.append(
     el('header', { class: 'topbar' }, [
       el('h1', {}, 'Kilo Remote'),
       notificationButton(),
+      installButton(life.signal),
       el('button', { class: 'btn', type: 'button', onclick: () => { location.hash = '#/new'; } }, 'New session'),
     ]),
     offline,
@@ -476,6 +505,7 @@ function renderList() {
   return {
     close() {
       closed = true;
+      life.abort();
       stopVisibility();
     },
   };

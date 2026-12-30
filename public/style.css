@@ -225,13 +225,15 @@ textarea.input {
   white-space: nowrap;
 }
 
-/* the "enable notifications" button — a single icon */
-.btn-bell {
+/* icon-only buttons: "enable notifications" and "install app" */
+.btn-bell,
+.btn-install {
   padding: 0 10px;
   color: var(--muted);
 }
 
-.btn-bell svg {
+.btn-bell svg,
+.btn-install svg {
   display: block;
 }
 

@@ -46,7 +46,7 @@ The extension is the main form of Kilo Remote: install it once, and the web serv
 
 The VSIX file can simply be passed on to other people. **Requirements:** VS Code ≥ 1.105 (same as Kilo Code itself) and Linux or WSL — the extension runs on the same side as Kilo Code (`extensionKind: workspace`), so in a Remote window (SSH, WSL, containers) it is installed on the remote side automatically.
 
-**Building the VSIX yourself:** `npm ci && npm run vsix` produces `release/kilo-remote-<version>.vsix` (esbuild bundles all TypeScript into `dist/extension.js`, `vsce` packs it together with `public/`). Project dependencies are devDependencies only — for the build, the type check and packaging.
+**Building the VSIX yourself:** `npm ci && npm run vsix` produces `release/kilo-remote-<version>.vsix` (esbuild bundles all TypeScript into `dist/extension.js`, `vsce` packs it together with `public/` and the extension icon `images/icon.png`). Project dependencies are devDependencies only — for the build, the type check and packaging.
 
 ## ✨ Features
 
@@ -57,6 +57,7 @@ The VSIX file can simply be passed on to other people. **Requirements:** VS Code
 | ✍️ | **New session** with a title and a first prompt; send prompts to running sessions; stop a running turn |
 | 🔐 | **Permission requests and agent questions** — Allow, Always allow or Reject; answer the agent's questions right from the browser |
 | 🔔 | **Notifications** when an agent finishes or needs your input — across all windows at once |
+| 📱 | **Installable app (PWA)** — installed from the browser onto a desktop, phone or tablet: its own window and a home-screen icon; the app opens even while the bridge is down |
 | 🪟 | **Multiple windows** — sessions are grouped by project; windows appear and disappear on the fly |
 | 🔑 | **PIN protection** — a new 6-digit PIN on every start; the Kilo password never leaves the machine |
 | ⚡ | **Zero runtime dependencies**, a single port for the web app, the API and the event stream |
@@ -69,6 +70,7 @@ The VSIX file can simply be passed on to other people. **Requirements:** VS Code
 | 📱 Phone, tablet or another PC in the local network | `http://<IP>:4180` | command **Kilo Remote: Copy Access URL**; use the IP or host name, not `localhost` |
 | 🔗 Another computer over SSH | `ssh -N -L 4180:localhost:4180 user@host`, then `http://localhost:4180` | encrypted in transit; works even with `kilo-remote.host: 127.0.0.1` |
 | 🌐 Public internet | — | ⚠️ not recommended: there is no TLS, so the PIN and cookies travel in plain text |
+| 📱 As an installed app | `http://localhost:4180` (this computer or an SSH tunnel) | a secure context is required — `localhost`/`127.0.0.1` or HTTPS; on `http://<IP>:4180` the browser does not offer it: [Install as an app](#install-as-an-app) |
 
 Details and firewall notes: [Network access](#-network-access).
 
@@ -152,6 +154,22 @@ When an agent turn finishes (`busy → idle`) or the agent asks for a permission
 
 - **On the page** — a toast at the bottom of the screen and a message for screen readers; works always, over plain HTTP too. While the tab is open, messages arrive even with the screen off (Chrome may freeze a background tab after a few minutes — the message then appears on return).
 - **System notifications** (Android notification shade, sound, with the screen off) — the bell button in the header of the list → "Allow". The Notification API only works on secure origins: on `http://<IP>:4180` the browser reports `permission: denied` and the button is not shown — HTTPS is required (out of scope). On `localhost` and on HTTPS the button appears by itself.
+
+### Install as an app
+
+The page is a Progressive Web App: the manifest (`manifest.webmanifest` with PNG icons 192 and 512 px, plus maskable icons for Android) and the service worker (`sw.js`) let the browser install it. The installed app starts in its own window — from the desktop, the Start menu, the dock or the home screen — like a native app, without the browser's address bar.
+
+| Browser | How to install |
+|---------|----------------|
+| Chrome, Edge on a desktop | the install icon in the address bar or menu → **Install Kilo Remote**…; or the ⬇ button in the header of the session list |
+| Chrome, Samsung Internet on Android | menu → **Install app** / **Add to Home screen**; or the ⬇ button in the session list |
+| Safari on iPhone and iPad | **Share → Add to Home Screen** |
+| Firefox | Android: menu → **Add to Home screen** / **Install**; on the desktop there is no installation — a bookmark instead |
+
+- **A secure context is required**: `http://localhost:4180` or `http://127.0.0.1:4180` (this computer — also through an SSH tunnel) or HTTPS. On `http://<IP>:4180` from the local network the browser has no service workers and offers nothing — the page itself works there as before.
+- **The installed app is bound to the address** it was installed from — host and port. Another port, or `localhost` instead of `127.0.0.1`, is another app: install from the address you always use.
+- **Without the bridge** the installed app still opens: the shell (the page, scripts, styles, icons) is cached by the service worker and the list shows "No connection to the bridge" — sessions and events need the bridge; nothing from the API is ever cached. While the bridge is reachable, the page, scripts and styles always come from the network (fresh after every update), icons refresh in the background.
+- On iPhone and iPad the app may ask for the PIN once more when it is first started from the home screen — the sign-in belongs to the browser.
 
 ### Authentication
 
@@ -250,6 +268,8 @@ Two windows with different directories, notifications about completion and quest
 
 Extension: `test/bridge.test.ts` verifies the bridge start as a whole (`startBridge` life cycle: port, PIN, sessions survive a restart, `EADDRINUSE`, reset), `test/panel.test.ts` — the panel HTML (CSP with nonce, escaping, buttons by status) and webview message parsing. `npm run smoke` runs the built `dist/extension.js` under Node with the `vscode` module replaced by a mock (`scripts/vscode-mock.mjs`): activation with autostart, page and API respond, the panel shows the PIN, start/stop commands, `deactivate` frees the port. In live VS Code (Remote-WSL, Kilo Code 7.11.3) the following was verified: VSIX installation via `code --install-extension`, autostart in the extension host (`0.0.0.0:4180`), the page, static files and `401` without a cookie.
 
+PWA: `test/sw.test.ts` runs the service worker under Node with a mocked Cache storage and a `fetch` over the real `public/` — the shell is cached on install and the caches of old versions are removed on activate; `/api/*`, other origins and non-GET requests are never touched; the page and the code are network-first (the cache without a network), images are stale-while-revalidate, a navigation with nothing cached gets an offline page. `test/pwa.test.ts` — the install prompt (`beforeinstallprompt` is captured once and offered once) and the registration of the worker. `test/server.test.ts` checks that the page, the manifest, the icons (PNG sizes as declared) and `sw.js` (a JavaScript MIME type) are served and agree with each other.
+
 </details>
 
 ## 🚧 Limitations
@@ -262,6 +282,7 @@ Extension: `test/bridge.test.ts` verifies the bridge start as a whole (`startBri
 - After "Stop" the turn is cut off immediately; the assistant message stays incomplete (the `completed` time is set, `finish` is missing).
 - Only live instances; the history of closed windows (`~/.local/share/kilo/kilo.db`) is out of scope. Two windows with the same directory are not distinguished.
 - System notifications on a phone are HTTPS-only; over HTTP, messages are shown on the page.
+- Installation as an app needs a secure context — `localhost`/`127.0.0.1` or HTTPS; on `http://<IP>:4180` it is not offered. An installed app is bound to the host and port it was installed from.
 - No model/agent selection, attachments, diffs, multiple users, HTTPS.
 - The extension is ESM (`"type": "module"`, bundle `dist/extension.js`), hence VS Code ≥ 1.94; `^1.105.0` is declared to follow Kilo Code. Linux only (`/proc`); discovery works only when the extension and Kilo Code run on the same side (in a Remote window — on the remote side).
 
@@ -269,9 +290,10 @@ Extension: `test/bridge.test.ts` verifies the bridge start as a whole (`startBri
 
 ```
 kilo-remote/
-├── package.json          VS Code extension manifest (commands, settings) and npm scripts
+├── package.json          VS Code extension manifest (icon, commands, settings) and npm scripts
 ├── tsconfig.json, .gitignore, .vscodeignore
 ├── README.md, AGENTS.md, kilo-remote.service
+├── images/               icon.png — the extension icon (rendered from public/icon.svg)
 ├── release/              ready-to-install VSIX files (kilo-remote-<version>.vsix)
 ├── src/
 │   ├── bridge.ts       starts the whole bridge — shared by the CLI and the extension; { ok|error }, EADDRINUSE
@@ -286,10 +308,10 @@ kilo-remote/
 │   ├── events.ts       event hub: one upstream per instance, fan-out to clients
 │   ├── server.ts       HTTP server of the bridge: routes, static files, CSP, Origin check
 │   └── probe.ts        read-only probe of the live server (CLI and extension command)
-├── scripts/            smoke check of the bundle: vscode-mock.mjs, loader, smoke-extension.mjs
+├── scripts/             smoke check of the bundle (vscode-mock.mjs, loader, smoke-extension.mjs); make-icons.mjs — renders the PNG icons (`npm run icons`)
 ├── dist/               extension build (git-ignored): extension.js — esbuild ESM bundle
-├── public/             web app (vanilla ES modules, no innerHTML): app.js, notify.js (notifications)
-└── test/               node --test: /proc fixtures, PIN/tokens, fake kilo serve, status tracker, whole bridge, panel
+├── public/             web app (vanilla ES modules, no innerHTML): app.js, notify.js (notifications), pwa.js (service worker registration, install button), sw.js (service worker); icons: icon.svg (the logo), icon-32/192/512.png, icon-maskable-192/512.png, apple-touch-icon.png
+└── test/               node --test: /proc fixtures, PIN/tokens, fake kilo serve, status tracker, whole bridge, panel, service worker (sw.test.ts), install prompt (pwa.test.ts)
 ```
 
 State is only `~/.config/kilo-remote/sessions.json` (hashes of device tokens) and the explicit-stop marker `stopped.json` (extension); `XDG_CONFIG_HOME` is respected. The PIN is never written to files.

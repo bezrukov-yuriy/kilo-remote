@@ -40,16 +40,18 @@ function fakeRegistry(instances: Instance[]): Registry {
   };
 }
 
-/** The bridge over several instances — each VS Code window with its own server and directory. */
-async function startBridge(targets: { kilo: FakeKilo; directory: string }[], extra: { promptWaitMs?: number } = {}): Promise<Harness> {
+/** The bridge over several instances — each VS Code window with its own server and directory. `publicDir` — the real `public/` (the PWA test); by default a temporary copy with a single page. */
+async function startBridge(targets: { kilo: FakeKilo; directory: string }[], extra: { promptWaitMs?: number; publicDir?: string } = {}): Promise<Harness> {
   const instances: Instance[] = targets.map((t, i) => ({ pid: i + 1, port: t.kilo.port, password: t.kilo.password, directory: t.directory }));
   const registry = fakeRegistry(instances);
   const hub = createEventHub((i) => createKiloClient(i, { reconnectMinMs: 10 }), { clientOptions: { reconnectMinMs: 10 } });
   hub.reconcile(instances);
-  const publicDir = await mkdtemp(path.join(tmpdir(), 'kilo-remote-public-'));
-  await writeFile(path.join(publicDir, 'index.html'), '<!doctype html><title>t</title>');
+  const publicDir = extra.publicDir ?? (await mkdtemp(path.join(tmpdir(), 'kilo-remote-public-')));
+  if (extra.publicDir === undefined) await writeFile(path.join(publicDir, 'index.html'), '<!doctype html><title>t</title>');
+  // the session store lies next to the static files only when they are a temporary copy — never inside the real public/
+  const stateDir = extra.publicDir === undefined ? publicDir : await mkdtemp(path.join(tmpdir(), 'kilo-remote-state-'));
   const pin = '482913';
-  const sessions = await createSessionStore(path.join(publicDir, 'state', 'sessions.json'), { warn: () => undefined });
+  const sessions = await createSessionStore(path.join(stateDir, 'state', 'sessions.json'), { warn: () => undefined });
   const bridge = createBridgeServer({ registry, hub, pin, sessions, limiter: createRateLimiter(), publicDir, getClient: (i) => createKiloClient(i), promptWaitMs: extra.promptWaitMs });
   await bridge.listen(0, '127.0.0.1');
   const address = bridge.server.address();
@@ -399,9 +401,10 @@ test('two VS Code windows (different directories): each directory talks to its o
     kiloA.emit({ type: 'session.status', properties: { sessionID: 'ses_root1', status: { type: 'idle' } } });
     kiloB.emit({ type: 'permission.updated', properties: { id: 'per_b' } });
     await events.readUntil(/permission\.updated/, 'event of the second instance');
-    assert.deepEqual(events.take(), [
-      { type: 'session.status', properties: { sessionID: 'ses_root1', status: { type: 'idle' } }, dir: dirA },
+    // the events travel over two independent upstreams — their order is not defined
+    assert.deepEqual(events.take<{ type: string }>().sort((a, b) => a.type.localeCompare(b.type)), [
       { type: 'permission.updated', properties: { id: 'per_b' }, dir: dirB },
+      { type: 'session.status', properties: { sessionID: 'ses_root1', status: { type: 'idle' } }, dir: dirA },
     ]);
 
     // window B closed — the registry shrank, the page learns about it via the event and removes the group
@@ -413,6 +416,69 @@ test('two VS Code windows (different directories): each directory talks to its o
     await waitFor(() => h.hub.upstreamCount() === 1, 'the closed instance upstream is closed');
   } finally {
     controller.abort();
+    await closeHarness(h);
+  }
+});
+
+test('PWA: the page, the manifest, the icons and the service worker agree', async () => {
+  // the real public/ — this is what the browser gets
+  const h = await startBridge([{ kilo: await startFakeKilo(), directory: DIR }], { publicDir: path.join(import.meta.dirname, '..', 'public') });
+  const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  /** A static file as bytes (the `call` helper reads text — no good for images). */
+  const get = async (pathname: string) => {
+    const res = await fetch(`http://127.0.0.1:${h.port}${pathname}`);
+    return { status: res.status, type: String(res.headers.get('content-type')), bytes: Buffer.from(await res.arrayBuffer()) };
+  };
+  /** The size from the IHDR chunk of a PNG. */
+  const dimensions = (bytes: Buffer): number[] => {
+    assert.ok(bytes.subarray(0, 8).equals(PNG_SIGNATURE), 'PNG signature');
+    assert.equal(bytes.toString('ascii', 12, 16), 'IHDR');
+    return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+  };
+  try {
+    // the page links the manifest and the icons — and everything it links is served
+    const page = await get('/');
+    assert.equal(page.status, 200);
+    const html = page.bytes.toString('utf8');
+    const linked = [...html.matchAll(/(?:href|src)="\.\/([^"#]+)"/g)].map((match) => `/${match[1] ?? ''}`);
+    for (const needed of ['/manifest.webmanifest', '/icon-32.png', '/apple-touch-icon.png', '/app.js']) {
+      assert.ok(linked.includes(needed), `${needed} is linked from the page`);
+    }
+    for (const pathname of linked) {
+      const reply = await get(pathname);
+      assert.equal(reply.status, 200, pathname);
+      assert.match(String((await call(h.port, 'GET', pathname)).headers['content-security-policy']), /default-src 'self'/, pathname);
+    }
+
+    // the worker script: a JavaScript MIME type is what makes a service worker installable
+    const worker = await call(h.port, 'GET', '/sw.js');
+    assert.equal(worker.status, 200);
+    assert.match(String(worker.headers['content-type']), /text\/javascript/);
+    assert.doesNotMatch(worker.text, /innerHTML/);
+
+    // the manifest: the installable fields, and icons that exist with their declared sizes
+    const manifest = await call(h.port, 'GET', '/manifest.webmanifest');
+    assert.equal(manifest.status, 200);
+    assert.match(String(manifest.headers['content-type']), /application\/manifest\+json/);
+    const data = manifest.json() as { name: string; short_name: string; start_url: string; display: string; icons: { src: string; sizes: string; type: string; purpose?: string }[] };
+    assert.ok(data.name && data.short_name && data.start_url);
+    assert.equal(data.display, 'standalone');
+    const declared = new Set<string>();
+    for (const icon of data.icons) {
+      const pathname = `/${icon.src.replace(/^\.\//, '')}`;
+      const reply = await get(pathname);
+      assert.equal(reply.status, 200, `icon ${pathname}`);
+      assert.equal(reply.type.split(';')[0], icon.type, `icon ${pathname}`);
+      if (icon.type === 'image/png') assert.deepEqual(dimensions(reply.bytes), icon.sizes.split('x').map(Number), `icon ${pathname}`);
+      if (icon.purpose === 'any') declared.add(icon.sizes);
+    }
+    // what Chrome requires for the installation: PNG icons 192 and 512; Android wants a maskable one
+    assert.ok(declared.has('192x192') && declared.has('512x512'));
+    assert.ok(data.icons.some((icon) => icon.purpose === 'maskable' && icon.sizes === '512x512'));
+
+    // the iOS home screen icon
+    assert.deepEqual(dimensions((await get('/apple-touch-icon.png')).bytes), [180, 180]);
+  } finally {
     await closeHarness(h);
   }
 });

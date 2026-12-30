@@ -1,7 +1,7 @@
 /**
  * Bridge HTTP server (`node:http` only).
  *
- * Static files (`/`, `app.js`, `style.css`, the manifest) — without auth: the page asks for the PIN itself.
+ * Static files (`/`, `app.js`, `style.css`, the manifest, the service worker, the icons) — without auth: the page asks for the PIN itself.
  * Everything else is `/api/*`: a cookie with a session token (except `POST /api/pin`); POST accepts only
  * `Content-Type: application/json`, and if `Origin` is present it must match `Host` (otherwise 403).
  * The instance directory (`dir`) is accepted only from the discovered ones — otherwise 404.
