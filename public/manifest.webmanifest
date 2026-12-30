@@ -1,13 +1,13 @@
 {
   "name": "Kilo Remote",
   "short_name": "Kilo",
-  "description": "Сессии Kilo Code с телефона",
+  "description": "Kilo Code sessions in any browser",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "background_color": "#1a1a2e",
   "theme_color": "#1a1a2e",
-  "lang": "ru",
+  "lang": "en",
   "icons": [
     {
       "src": "./icon.svg",

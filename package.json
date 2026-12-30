@@ -4,7 +4,11 @@
   "version": "0.1.0",
   "private": true,
   "publisher": "kilo-remote",
-  "description": "Мост между телефоном в локальной сети и серверами `kilo serve` расширения Kilo Code (VS Code): статус сессий, промпты, ответы на разрешения и вопросы. Сервер запускается из VS Code — без консоли.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bezrukov-yuriy/kilo-remote.git"
+  },
+  "description": "Web UI for Kilo Code (VS Code) sessions served on a single port: see session statuses, read conversations, send prompts, answer permission requests and agent questions — from any browser on this computer, in the local network or through an SSH tunnel. Starts with VS Code — no console needed.",
   "type": "module",
   "engines": {
     "node": ">=24",
@@ -22,15 +26,15 @@
   ],
   "contributes": {
     "commands": [
-      { "title": "Запустить сервер", "command": "kilo-remote.start" },
-      { "title": "Остановить сервер", "command": "kilo-remote.stop" },
-      { "title": "Перезапустить сервер (новый PIN)", "command": "kilo-remote.restart" },
-      { "title": "Показать PIN и адреса", "command": "kilo-remote.showPanel" },
-      { "title": "Копировать адрес для телефона", "command": "kilo-remote.copyAddress" },
-      { "title": "Открыть в браузере", "command": "kilo-remote.openInBrowser" },
-      { "title": "Сбросить сессии телефонов", "command": "kilo-remote.resetSessions" },
-      { "title": "Зонд живого сервера Kilo", "command": "kilo-remote.probe" },
-      { "title": "Показать журнал", "command": "kilo-remote.showLog" }
+      { "title": "Kilo Remote: Start Server", "command": "kilo-remote.start" },
+      { "title": "Kilo Remote: Stop Server", "command": "kilo-remote.stop" },
+      { "title": "Kilo Remote: Restart Server (New PIN)", "command": "kilo-remote.restart" },
+      { "title": "Kilo Remote: Show PIN and Access URLs", "command": "kilo-remote.showPanel" },
+      { "title": "Kilo Remote: Copy Access URL", "command": "kilo-remote.copyAddress" },
+      { "title": "Kilo Remote: Open in Browser", "command": "kilo-remote.openInBrowser" },
+      { "title": "Kilo Remote: Sign Out All Devices", "command": "kilo-remote.resetSessions" },
+      { "title": "Kilo Remote: Probe Live Kilo Server", "command": "kilo-remote.probe" },
+      { "title": "Kilo Remote: Show Log", "command": "kilo-remote.showLog" }
     ],
     "configuration": {
       "title": "Kilo Remote",
@@ -40,29 +44,29 @@
           "default": 4180,
           "minimum": 1,
           "maximum": 65535,
-          "description": "Порт HTTP-сервера моста для телефона."
+          "description": "Port of the bridge's HTTP server (web app, API and event stream)."
         },
         "kilo-remote.host": {
           "type": "string",
           "default": "0.0.0.0",
-          "description": "Адрес привязки: 0.0.0.0 — все интерфейсы (доступ из локальной сети), 127.0.0.1 — только этот компьютер."
+          "description": "Bind address: 0.0.0.0 — all interfaces (reachable from the local network), 127.0.0.1 — this computer only (e.g. behind an SSH tunnel)."
         },
         "kilo-remote.autoStart": {
           "type": "boolean",
           "default": true,
-          "description": "Запускать сервер при старте VS Code. Сервер один на компьютер: его держит окно, первым занявшее порт; остальные окна подхватывают сервер, когда оно закрывается."
+          "description": "Start the server with VS Code. One server per computer: it is owned by the window that takes the port first; the other windows take the server over when it closes."
         },
         "kilo-remote.notifyOnStart": {
           "type": "boolean",
           "default": true,
-          "description": "Показывать уведомление с PIN и адресом при автоматическом запуске."
+          "description": "Show a notification with the PIN and the access URL on automatic start."
         },
         "kilo-remote.probeSeconds": {
           "type": "number",
           "default": 10,
           "minimum": 1,
           "maximum": 600,
-          "description": "Сколько секунд команда «Зонд живого сервера Kilo» слушает события."
+          "description": "How many seconds the command \"Kilo Remote: Probe Live Kilo Server\" listens for events."
         }
       }
     }
@@ -75,7 +79,7 @@
     "build": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --format=esm --platform=node --target=node20 --external:vscode --sourcemap",
     "watch": "npm run build -- --watch",
     "smoke": "node scripts/smoke-extension.mjs",
-    "vsix": "npm run build && vsce package --allow-missing-repository"
+    "vsix": "npm run build && mkdir -p release && vsce package --allow-missing-repository --out release"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",

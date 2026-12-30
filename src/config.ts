@@ -1,5 +1,5 @@
 /**
- * Настройки моста: порт и адрес, каталог состояния, аргументы командной строки, адреса LAN.
+ * Bridge settings: port and address, state directory, command-line arguments, LAN addresses.
  */
 import { homedir, networkInterfaces } from 'node:os';
 import path from 'node:path';
@@ -8,20 +8,20 @@ export const PORT = 4180;
 export const HOST = '0.0.0.0';
 export const SESSIONS_FILE = 'sessions.json';
 
-/** `~/.config/kilo-remote/` — учитывается `XDG_CONFIG_HOME`. */
+/** `~/.config/kilo-remote/` — `XDG_CONFIG_HOME` is honored. */
 export function stateDir(env: NodeJS.ProcessEnv = process.env): string {
   const base = env['XDG_CONFIG_HOME'] ?? path.join(homedir(), '.config');
   return path.join(base, 'kilo-remote');
 }
 
 export interface Args {
-  /** `--reset`: удалить все сессионные токены. */
+  /** `--reset`: delete all session tokens. */
   reset: boolean;
   port: number;
   host: string;
 }
 
-/** Аргументы: `--reset`, `--port <n>`, `--host <адрес>`; переменные `PORT`, `HOST` — по умолчанию. */
+/** Arguments: `--reset`, `--port <n>`, `--host <address>`; the `PORT`, `HOST` variables are the defaults. */
 export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): Args {
   const envPort = Number(env['PORT']);
   const args: Args = {
@@ -44,7 +44,7 @@ export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = proc
   return args;
 }
 
-/** IPv4-адреса этого компьютера в локальной сети (без loopback) — для подсказки в терминале. */
+/** IPv4 addresses of this computer on the local network (loopback excluded) — for the hint in the terminal. */
 export function lanAddresses(interfaces: ReturnType<typeof networkInterfaces> = networkInterfaces()): string[] {
   const out: string[] = [];
   for (const entries of Object.values(interfaces)) {

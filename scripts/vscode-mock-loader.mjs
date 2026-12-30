@@ -1,6 +1,6 @@
 /**
- * Loader-hook для smoke-проверки: импорт `vscode` в бандле (`dist/extension.js`) заменяется моком
- * `vscode-mock.mjs`. Подключается через `module.register` в `scripts/smoke-extension.mjs`.
+ * Loader hook for the smoke check: the `vscode` import in the bundle (`dist/extension.js`) is
+ * replaced by the `vscode-mock.mjs` mock. Connected via `module.register` in `scripts/smoke-extension.mjs`.
  */
 const MOCK = new URL('./vscode-mock.mjs', import.meta.url).href;
 

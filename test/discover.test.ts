@@ -22,33 +22,33 @@ const NET_TCP = `  sl  local_address rem_address   st tx_queue rx_queue tr tm->w
    3: 0100007F:223D 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 16283 1 0000000000000000 100 0 0 10 0
 `;
 
-test('parseCmdline: аргументы разделены NUL, хвостовой NUL убирается', () => {
+test('parseCmdline: arguments are NUL-separated, trailing NUL is dropped', () => {
   assert.deepEqual(parseCmdline('/x/bin/kilo\0serve\0--port\0'), ['/x/bin/kilo', 'serve', '--port']);
   assert.deepEqual(parseCmdline(''), []);
 });
 
-test('isKiloServe: нужен подвид serve и исполняемый файл kilo', () => {
+test('isKiloServe: needs the serve subcommand and a kilo executable', () => {
   assert.equal(isKiloServe(['/x/bin/kilo', 'serve', '--port', '0'], '/x/kilocode.kilo-code-7.11.3-linux-x64/bin/kilo'), true);
-  assert.equal(isKiloServe(['/x/bin/kilo', 'serve'], '/usr/bin/bash'), false, 'exe — не kilo');
-  assert.equal(isKiloServe(['/bin/bash', '-c', 'kilo serve'], '/usr/bin/bash'), false, 'подстрока в аргументах');
+  assert.equal(isKiloServe(['/x/bin/kilo', 'serve'], '/usr/bin/bash'), false, 'exe is not kilo');
+  assert.equal(isKiloServe(['/bin/bash', '-c', 'kilo serve'], '/usr/bin/bash'), false, 'substring in arguments');
   assert.equal(isKiloServe(['/x/bin/kilo', 'run'], '/x/bin/kilo'), false);
   assert.equal(isKiloServe([], '/x/bin/kilo'), false);
 });
 
-test('parseEnviron: записи NAME=value', () => {
+test('parseEnviron: NAME=value entries', () => {
   const env = parseEnviron('HOME=/home/u\0KILO_SERVER_PASSWORD=s3cret\0KILO_CLIENT=vscode\0');
   assert.equal(env['KILO_SERVER_PASSWORD'], 's3cret');
   assert.equal(env['KILO_CLIENT'], 'vscode');
   assert.deepEqual(parseEnviron('=noname\0'), {});
 });
 
-test('socketInode: только socket:[N]', () => {
+test('socketInode: only socket:[N]', () => {
   assert.equal(socketInode('socket:[16784]'), '16784');
   assert.equal(socketInode('pipe:[123]'), null);
   assert.equal(socketInode('/dev/null'), null);
 });
 
-test('listenPorts: только LISTEN (0A) и только заданные inode; tcp и tcp6', () => {
+test('listenPorts: only LISTEN (0A) and only the given inodes; tcp and tcp6', () => {
   const ports = listenPorts(NET_TCP, new Set(['16784', '17021', '999']));
   assert.deepEqual(ports, [4096]);
   const tcp6 = `  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
@@ -60,7 +60,9 @@ test('listenPorts: только LISTEN (0A) и только заданные ino
 
 test('authorizationHeader / withDirectory', () => {
   assert.equal(authorizationHeader('pw'), `Basic ${Buffer.from('kilo:pw').toString('base64')}`);
-  assert.equal(withDirectory('/session', '/home/u/проект'), '/session?directory=%2Fhome%2Fu%2F%D0%BF%D1%80%D0%BE%D0%B5%D0%BA%D1%82');
+  assert.equal(withDirectory('/session', '/home/u/project'), '/session?directory=%2Fhome%2Fu%2Fproject');
+  // non-ASCII directory names must be percent-encoded byte-wise
+  assert.equal(withDirectory('/session', '/home/u/projekt-ü'), '/session?directory=%2Fhome%2Fu%2Fprojekt-%C3%BC');
 });
 
 async function makeProc(): Promise<string> {
@@ -79,24 +81,24 @@ async function makeProc(): Promise<string> {
     return dir;
   }
 
-  // настоящий экземпляр: порт 4096, inode 16784
+  // a real instance: port 4096, inode 16784
   await process('1035', { cmdline: '/x/kilocode.kilo-code-7.11.3-linux-x64/bin/kilo\0serve\0--port\0', environ: 'HOME=/h\0KILO_SERVER_PASSWORD=secret\0KILO_PARENT_PID=900\0' },
     { exe: '/x/kilocode.kilo-code-7.11.3-linux-x64/bin/kilo', cwd: '/home/u/proj' }, { '14': 'socket:[16784]', '1': 'pipe:[1]' });
-  // второй экземпляр — случайный порт 3306 (0x0CEA), inode 12541
+  // second instance — random port 3306 (0x0CEA), inode 12541
   await process('2000', { cmdline: '/x/kilocode.kilo-code-7.11.3-linux-x64/bin/kilo\0serve\0--port\0', environ: 'KILO_SERVER_PASSWORD=second\0' },
     { exe: '/x/kilocode.kilo-code-7.11.3-linux-x64/bin/kilo', cwd: '/home/u/other' }, { '3': 'socket:[12541]' });
-  // bash с "kilo serve" в аргументах — не экземпляр
+  // bash with "kilo serve" in its arguments — not an instance
   await process('3000', { cmdline: '/bin/bash\0-c\0kilo serve\0' }, { exe: '/usr/bin/bash', cwd: '/home/u' }, {});
-  // kilo serve без пароля — не экземпляр
+  // kilo serve without a password — not an instance
   await process('4000', { cmdline: '/x/bin/kilo\0serve\0' }, { exe: '/x/bin/kilo', cwd: '/home/u' }, { '1': 'socket:[16784]' });
-  // kilo serve без слушающего сокета — не экземпляр
+  // kilo serve without a listening socket — not an instance
   await process('5000', { cmdline: '/x/bin/kilo\0serve\0', environ: 'KILO_SERVER_PASSWORD=x\0' }, { exe: '/x/bin/kilo', cwd: '/home/u' }, { '1': 'socket:[17021]' });
-  // чужой процесс без прав чтения environ: имитируем каталог без cmdline
+  // a foreign process unreadable environ: emulate it as a directory without cmdline
   await mkdir(path.join(proc, '6000'));
   return proc;
 }
 
-test('scanInstances: находит все kilo serve с паролем и портом, отбрасывает остальных', async () => {
+test('scanInstances: finds every kilo serve with a password and port, discards the rest', async () => {
   const proc = await makeProc();
   try {
     const found = await scanInstances({ procRoot: proc });
@@ -109,10 +111,10 @@ test('scanInstances: находит все kilo serve с паролем и по�
   }
 });
 
-test('createRegistry: кэш, пересканирование при промахе, смена набора сообщает подписантам', async () => {
+test('createRegistry: cache, rescan on a miss, instance set change notifies subscribers', async () => {
   const proc = await makeProc();
   const checks: string[] = [];
-  // fetch не нужен: health не вызывается в byDirectory
+  // fetch is not needed: health is not called in byDirectory
   const registry = createRegistry({ procRoot: proc, rescanIntervalMs: 0, fetchImpl: async (input) => { checks.push(String(input)); return new Response('{}'); } });
   try {
     const first = await registry.refresh();
@@ -121,7 +123,7 @@ test('createRegistry: кэш, пересканирование при прома
     assert.equal(await registry.byDirectory('/nope'), null);
     assert.equal(registry.current().length, 2);
 
-    // появляется третий экземпляр — byDirectory находит его после пересканирования
+    // a third instance appears — byDirectory finds it after a rescan
     const dir = path.join(proc, '7000');
     await mkdir(path.join(dir, 'fd'), { recursive: true });
     await writeFile(path.join(dir, 'cmdline'), '/x/bin/kilo\0serve\0');
@@ -141,7 +143,7 @@ test('createRegistry: кэш, пересканирование при прома
       { directory: '/home/u/proj', alive: true },
       { directory: '/home/u/third', alive: true },
     ]);
-    assert.equal(checks.length, 3, 'health вызван для каждого экземпляра');
+    assert.equal(checks.length, 3, 'health is called for every instance');
   } finally {
     registry.close();
     await rm(proc, { recursive: true, force: true });

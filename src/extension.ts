@@ -1,15 +1,15 @@
 /**
- * Расширение VS Code «Kilo Remote»: сервер моста работает внутри extension host — консоль не нужна.
+ * The "Kilo Remote" VS Code extension: the bridge server runs inside the extension host — no console needed.
  *
- * Расширение загружается в каждом окне VS Code, сервер же один на машину: окно, первым занявшее
- * порт, его и держит; остальные показывают «порт занят» и при `kilo-remote.autoStart` каждые
- * 10 секунд проверяют порт и подхватывают сервер, когда владелец исчез (окно закрыли,
- * перезагрузили). Явная остановка командой пишет время в `~/.config/kilo-remote/stopped.json`:
- * свежая метка (минута) означает «остановили намеренно» — другие окна сервер сами не поднимают.
+ * The extension is loaded in every VS Code window, but the server is one per machine: the window that
+ * claims the port first keeps it; the others show "port busy" and, with `kilo-remote.autoStart`, check
+ * the port every 10 seconds and take over the server once the owner disappears (the window was closed
+ * or reloaded). An explicit stop by command writes a timestamp to `~/.config/kilo-remote/stopped.json`:
+ * a fresh marker (within a minute) means "stopped intentionally" — other windows do not raise the server on their own.
  *
- * PIN и адреса — в панели (`kilo-remote.showPanel`), статус-баре и уведомлении при старте;
- * журнал — OutputChannel «Kilo Remote» (PIN в журнал не пишется). Обработчики `process.on`
- * здесь не регистрируются: процесс принадлежит VS Code, а не мосту.
+ * The PIN and access URLs are in the panel (`kilo-remote.showPanel`), the status bar and the start notification;
+ * the log is the "Kilo Remote" OutputChannel (the PIN is never written to the log). `process.on` handlers
+ * are not registered here: the process belongs to VS Code, not the bridge.
  */
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -24,11 +24,11 @@ import { panelHtml, parsePanelMessage } from './panel.ts';
 import type { BridgeStatus, PanelInstance } from './panel.ts';
 import { probeAll } from './probe.ts';
 
-/** Период проверки «не освободился ли порт» в окнах, ждущих своей очереди. */
+/** How often windows waiting for their turn check whether the port has become free. */
 const STANDBY_INTERVAL_MS = 10_000;
-/** Таймаут проверки порта: в mirrored-режиме WSL закрытый порт может не отбивать соединение. */
+/** Port check timeout: in WSL mirrored mode a closed port may not refuse the connection. */
 const PORT_CHECK_TIMEOUT_MS = 2_000;
-/** Метка явной остановки младше этого срока запрещает автозапуск в других окнах. */
+/** An explicit-stop marker newer than this blocks auto-start in other windows. */
 const MANUAL_STOP_FRESH_MS = 60_000;
 const STOPPED_FILE = 'stopped.json';
 const OUTPUT_CHANNEL = 'Kilo Remote';
@@ -46,7 +46,7 @@ interface RuntimeState {
   bridge: BridgeHandle | null;
   port: number;
   host: string;
-  /** Пользователь остановил сервер — автозапуск запрещён до явной команды. */
+  /** The user stopped the server — auto-start is disabled until an explicit command. */
   stoppedByUser: boolean;
   error: string | null;
 }
@@ -59,9 +59,9 @@ let statusItem: vscode.StatusBarItem;
 let panel: vscode.WebviewPanel | null = null;
 let standbyTimer: ReturnType<typeof setInterval> | null = null;
 
-// ─── Настройки и вспомогательные ───────────────────────────────────────────────
+// ─── Settings and helpers ───────────────────────────────────────────────────────
 
-/** Настройки `kilo-remote.*`; неверный порт или длительность зонда — значения по умолчанию. */
+/** `kilo-remote.*` settings; an invalid port or probe duration falls back to the default. */
 function readSettings(): Settings {
   const config = vscode.workspace.getConfiguration('kilo-remote');
   const port = config.get<number>('port', PORT);
@@ -83,14 +83,14 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.stack ?? error.message : String(error);
 }
 
-/** Адреса для телефона: LAN (отсортированы) и `localhost` последним. */
+/** Access URLs: LAN addresses (sorted) with `localhost` last. */
 function addresses(): string[] {
   const list = lanAddresses().map((ip) => `http://${ip}:${state.port}`);
   list.push(`http://localhost:${state.port}`);
   return list;
 }
 
-/** Экземпляры для панели — только каталог и порт (пароль и pid в вебвью не уходят). */
+/** Instances for the panel — directory and port only (password and pid never reach the webview). */
 function panelInstances(): PanelInstance[] {
   return (state.bridge?.instances() ?? []).map(({ directory, port }) => ({ directory, port }));
 }
@@ -99,14 +99,14 @@ function stoppedFile(): string {
   return path.join(stateDir(), STOPPED_FILE);
 }
 
-/** Метка «остановили командой» — для окон, ждущих освобождения порта. */
+/** The "stopped by command" marker — for windows waiting for the port to free up. */
 async function markManualStop(): Promise<void> {
   const file = stoppedFile();
   try {
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, JSON.stringify({ at: Date.now() }), 'utf8');
   } catch {
-    // метка — только подсказка другим окнам; без неё они просто подхватят сервер сами
+    // the marker is only a hint for other windows; without it they simply take over the server themselves
   }
 }
 
@@ -114,7 +114,7 @@ async function clearManualStop(): Promise<void> {
   await rm(stoppedFile(), { force: true }).catch(() => undefined);
 }
 
-/** Остановлен ли сервер командой за последнюю минуту (в этом или другом окне). */
+/** Whether the server was stopped by command within the last minute (in this or another window). */
 async function stoppedManually(): Promise<boolean> {
   let text: string;
   try {
@@ -130,7 +130,7 @@ async function stoppedManually(): Promise<boolean> {
   }
 }
 
-/** Свободен ли порт: соединение установилось — занят; ошибка или таймаут — свободен. */
+/** Is the port free: a successful connection means busy; an error or timeout means free. */
 function isPortFree(port: number, host: string): Promise<boolean> {
   const target = host === '0.0.0.0' || host === '::' || host === '' ? '127.0.0.1' : host;
   return new Promise((resolve) => {
@@ -145,13 +145,13 @@ function isPortFree(port: number, host: string): Promise<boolean> {
   });
 }
 
-// ─── Интерфейс: статус-бар и панель ─────────────────────────────────────────────
+// ─── UI: status bar and panel ───────────────────────────────────────────────────
 
 const STATUS_LABEL: Readonly<Record<BridgeStatus, string>> = {
-  running: 'запущен',
-  starting: 'запускается',
-  stopped: 'остановлен',
-  'port-busy': 'порт занят',
+  running: 'running',
+  starting: 'starting',
+  stopped: 'stopped',
+  'port-busy': 'port busy',
 };
 
 const STATUS_ICON: Readonly<Record<BridgeStatus, string>> = {
@@ -161,35 +161,35 @@ const STATUS_ICON: Readonly<Record<BridgeStatus, string>> = {
   'port-busy': '$(warning)',
 };
 
-/** Пояснение к статусу для панели и подсказки статус-бара. */
+/** Status explanation for the panel and the status bar tooltip. */
 function statusHint(): string {
-  const elsewhere = 'Сервер Kilo Remote уже запущен в другом окне VS Code или процессом `npm start` — PIN и адрес там.';
+  const elsewhere = 'The Kilo Remote server is already running in another VS Code window or an `npm start` process — the PIN and access URLs are there.';
   switch (state.status) {
     case 'running':
-      return 'Откройте адрес на телефоне в той же сети и введите PIN.';
+      return 'Open the access URL on a device in the same network and enter the PIN.';
     case 'starting':
       return '';
     case 'stopped':
-      return state.error ?? 'Сервер остановлен.';
+      return state.error ?? 'The server is stopped.';
     case 'port-busy':
-      return readSettings().autoStart ? `${elsewhere} Когда он остановится, это окно подхватит сервер само.` : elsewhere;
+      return readSettings().autoStart ? `${elsewhere} When it stops, this window takes over the server on its own.` : elsewhere;
   }
 }
 
 function tooltip(): vscode.MarkdownString {
   const lines: string[] = [`**Kilo Remote** — ${STATUS_LABEL[state.status]}`];
   if (state.status === 'running') {
-    lines.push(...addresses(), `PIN: ${state.bridge?.pin ?? ''}`, `Экземпляры: ${describeInstances(state.bridge?.instances() ?? [])}`);
+    lines.push(...addresses(), `PIN: ${state.bridge?.pin ?? ''}`, `Instances: ${describeInstances(state.bridge?.instances() ?? [])}`);
   } else if (state.status === 'port-busy') {
     lines.push(`http://localhost:${state.port}`, statusHint());
   } else if (state.error !== null) {
     lines.push(state.error);
   }
-  lines.push(state.status === 'stopped' ? 'Клик — запустить' : 'Клик — панель');
+  lines.push(state.status === 'stopped' ? 'Click to start' : 'Click to open the panel');
   return new vscode.MarkdownString(lines.join('\n\n'));
 }
 
-/** Обновить статус-бар и открытую панель по текущему состоянию. */
+/** Updates the status bar and the open panel from the current state. */
 function updateUi(): void {
   const withPort = state.status === 'running' || state.status === 'port-busy';
   statusItem.text = `${STATUS_ICON[state.status]} Kilo Remote${withPort ? ` :${state.port}` : ''}`;
@@ -229,7 +229,7 @@ function showPanel(): void {
   panel.reveal(vscode.ViewColumn.One);
 }
 
-/** Кнопки панели; из вебвью приходят только команды из `PANEL_COMMANDS`, адреса сверяются с показанными. */
+/** Panel buttons; only commands from `PANEL_COMMANDS` arrive from the webview, and addresses are checked against the ones shown. */
 async function onPanelMessage(raw: unknown): Promise<void> {
   const message = parsePanelMessage(raw);
   if (!message) return;
@@ -261,17 +261,17 @@ async function onPanelMessage(raw: unknown): Promise<void> {
   }
 }
 
-// ─── Действия ───────────────────────────────────────────────────────────────────
+// ─── Actions ────────────────────────────────────────────────────────────────────
 
 function notifyStarted(): void {
   const first = addresses()[0] ?? `http://localhost:${state.port}`;
-  void vscode.window.showInformationMessage(`Kilo Remote запущен — PIN ${state.bridge?.pin ?? ''}, ${first}`, 'Панель', 'Копировать адрес').then((choice) => {
-    if (choice === 'Панель') showPanel();
-    else if (choice === 'Копировать адрес') void copyAddress();
+  void vscode.window.showInformationMessage(`Kilo Remote is running — PIN ${state.bridge?.pin ?? ''}, ${first}`, 'Panel', 'Copy Access URL').then((choice) => {
+    if (choice === 'Panel') showPanel();
+    else if (choice === 'Copy Access URL') void copyAddress();
   });
 }
 
-/** Запустить сервер в этом окне; `manual` — по команде: открыть панель, а при занятом порте — предупреждение. */
+/** Starts the server in this window; `manual` means by command: open the panel, and warn when the port is busy. */
 async function start(manual: boolean): Promise<void> {
   if (state.status === 'running' || state.status === 'starting') return;
   const settings = readSettings();
@@ -280,7 +280,7 @@ async function start(manual: boolean): Promise<void> {
   state.port = settings.port;
   state.host = settings.host;
   updateUi();
-  output.appendLine(`Запуск на ${settings.host}:${settings.port}…`);
+  output.appendLine(`Starting on ${settings.host}:${settings.port}…`);
   const result = await startBridge({
     port: settings.port,
     host: settings.host,
@@ -289,7 +289,7 @@ async function start(manual: boolean): Promise<void> {
     onError: (message, error) => output.appendLine(`${message} ${errorText(error)}`),
     warn,
     onInstances: (instances) => {
-      output.appendLine(`Экземпляры: ${describeInstances(instances)}`);
+      output.appendLine(`Instances: ${describeInstances(instances)}`);
       updateUi();
     },
   });
@@ -300,7 +300,7 @@ async function start(manual: boolean): Promise<void> {
     state.stoppedByUser = false;
     await clearManualStop();
     for (const address of addresses()) output.appendLine(`  ${address}`);
-    output.appendLine(`  Экземпляры   ${describeInstances(result.bridge.instances())}`);
+    output.appendLine(`  Instances    ${describeInstances(result.bridge.instances())}`);
     updateUi();
     if (manual) showPanel();
     else if (settings.notifyOnStart) notifyStarted();
@@ -309,27 +309,27 @@ async function start(manual: boolean): Promise<void> {
   state.error = result.error.message;
   output.appendLine(result.error.message);
   if (result.error.code === 'EADDRINUSE') {
-    // другой владелец порта — другое окно или `npm start`; ждём освобождения, если включён автозапуск
+    // another port owner — another window or `npm start`; wait for it to free up when auto-start is on
     state.status = 'port-busy';
     if (settings.autoStart) scheduleStandby();
     if (manual) {
-      void vscode.window.showWarningMessage(`Kilo Remote: порт ${settings.port} занят — сервер уже запущен в другом окне или процессе.`, 'Панель').then((choice) => {
-        if (choice === 'Панель') showPanel();
+      void vscode.window.showWarningMessage(`Kilo Remote: port ${settings.port} is busy — the server is already running in another window or process.`, 'Panel').then((choice) => {
+        if (choice === 'Panel') showPanel();
       });
     }
   } else {
     state.status = 'stopped';
-    void vscode.window.showErrorMessage(`Kilo Remote: ${result.error.message}`, 'Журнал').then((choice) => {
-      if (choice === 'Журнал') output.show();
+    void vscode.window.showErrorMessage(`Kilo Remote: ${result.error.message}`, 'Log').then((choice) => {
+      if (choice === 'Log') output.show();
     });
   }
   updateUi();
 }
 
-/** Остановить сервер в этом окне; `manual` — по команде: ставится метка, чтобы другие окна не подняли сервер сами. */
+/** Stops the server in this window; `manual` means by command: writes the explicit-stop marker so other windows do not raise the server on their own. */
 async function stop(manual: boolean): Promise<void> {
   if (manual && state.status === 'port-busy') {
-    void vscode.window.showInformationMessage('Kilo Remote: сервер запущен в другом окне VS Code или процессом `npm start` — остановите его там. Это окно больше не будет подхватывать сервер само.');
+    void vscode.window.showInformationMessage('Kilo Remote: the server is running in another VS Code window or an `npm start` process — stop it there. This window will no longer take over the server on its own.');
   }
   clearStandby();
   if (manual) {
@@ -342,7 +342,7 @@ async function stop(manual: boolean): Promise<void> {
   state.error = null;
   if (bridge) {
     await bridge.stop();
-    output.appendLine('Kilo Remote остановлен.');
+    output.appendLine('Kilo Remote stopped.');
   }
   updateUi();
 }
@@ -363,7 +363,7 @@ function clearStandby(): void {
   standbyTimer = null;
 }
 
-/** Порт освободился: запускаем сервер здесь, если его не остановили командой в другом окне. */
+/** The port is free: start the server here unless it was stopped by command in another window. */
 async function standbyTick(): Promise<void> {
   if (state.status !== 'port-busy') {
     clearStandby();
@@ -382,17 +382,17 @@ async function standbyTick(): Promise<void> {
     updateUi();
     return;
   }
-  output.appendLine('Порт освободился — запускаем сервер в этом окне.');
+  output.appendLine('The port is free — starting the server in this window.');
   await start(false);
 }
 
-/** Изменение настроек: другой порт/адрес — перезапуск; включение автозапуска — старт, если не останавливали командой. */
+/** Settings changed: a different port/host restarts the server; enabling auto-start starts it unless it was stopped by command. */
 async function onSettingsChanged(): Promise<void> {
   const settings = readSettings();
   const endpointChanged = settings.port !== state.port || settings.host !== state.host;
   if (state.status === 'running' || state.status === 'port-busy') {
     if (endpointChanged) {
-      output.appendLine('Настройки порта или адреса изменились — перезапуск.');
+      output.appendLine('Port or host settings changed — restarting.');
       const manual = state.status === 'running';
       await stop(false);
       await start(manual);
@@ -408,11 +408,11 @@ async function onSettingsChanged(): Promise<void> {
   if (state.status === 'stopped' && settings.autoStart && !state.stoppedByUser && !(await stoppedManually())) await start(false);
 }
 
-/** Скопировать адрес (или PIN из панели) в буфер обмена; без `text` — выбор из адресов LAN. */
+/** Copies an address (or a PIN from the panel) to the clipboard; without `text` — pick from the LAN addresses. */
 async function copyAddress(text?: string): Promise<void> {
   let target: string | null = null;
   if (text !== undefined) {
-    // копируем только то, что показала панель: PIN текущего запуска или один из адресов
+    // copy only what the panel showed: the PIN of the current run or one of the addresses
     target = text === state.bridge?.pin || addresses().includes(text) ? text : null;
   } else {
     const lan = lanAddresses();
@@ -420,8 +420,8 @@ async function copyAddress(text?: string): Promise<void> {
     else if (lan.length === 1) target = `http://${lan[0] ?? 'localhost'}:${state.port}`;
     else {
       const pick = await vscode.window.showQuickPick(lan.map((ip) => ({ label: `http://${ip}:${state.port}` })), {
-        title: 'Адрес Kilo Remote для телефона',
-        placeHolder: 'Выберите адрес сети, в которой находится телефон',
+        title: 'Kilo Remote Access URL',
+        placeHolder: 'Pick the network address the device is on',
       });
       target = pick?.label ?? null;
     }
@@ -429,36 +429,36 @@ async function copyAddress(text?: string): Promise<void> {
   if (target === null) return;
   await vscode.env.clipboard.writeText(target);
   if (panel && text !== undefined) void panel.webview.postMessage({ type: 'copied', text });
-  else vscode.window.setStatusBarMessage(`Kilo Remote: скопировано ${target}`, 3000);
+  else vscode.window.setStatusBarMessage(`Kilo Remote: copied ${target}`, 3000);
 }
 
 async function openInBrowser(): Promise<void> {
   if (state.status !== 'running') {
-    void vscode.window.showInformationMessage('Kilo Remote: сервер не запущен.');
+    void vscode.window.showInformationMessage('Kilo Remote: the server is not running.');
     return;
   }
   await vscode.env.openExternal(vscode.Uri.parse(`http://localhost:${state.port}`));
 }
 
-/** Удалить все сессионные токены телефонов — то же, что `npm start -- --reset`, работает и без сервера. */
+/** Deletes all device session tokens — the same as `npm start -- --reset`; works without the server too. */
 async function resetSessions(): Promise<void> {
-  const choice = await vscode.window.showWarningMessage('Kilo Remote: удалить все сессии телефонов? Каждому телефону снова понадобится PIN.', { modal: true }, 'Удалить');
-  if (choice !== 'Удалить') return;
+  const choice = await vscode.window.showWarningMessage('Kilo Remote: sign out all devices? Each device will need the PIN again.', { modal: true }, 'Sign Out');
+  if (choice !== 'Sign Out') return;
   if (state.bridge) await state.bridge.resetSessions();
   else await resetSessionStore(defaultSessionsFile(), warn);
-  output.appendLine('Сессии телефонов сброшены.');
-  void vscode.window.showInformationMessage('Kilo Remote: сессии телефонов сброшены.');
+  output.appendLine('Device sessions signed out.');
+  void vscode.window.showInformationMessage('Kilo Remote: device sessions signed out.');
 }
 
-/** Read-only зонд живых серверов Kilo (формы ответов, типы событий) — в OutputChannel. */
+/** Read-only probe of live Kilo servers (response shapes, event types) — output goes to the OutputChannel. */
 async function runProbe(): Promise<void> {
   const seconds = readSettings().probeSeconds;
   output.show(true);
-  output.appendLine(`— зонд Kilo: события слушаем ${seconds} с —`);
+  output.appendLine(`— Kilo probe: listening for events for ${seconds} s —`);
   try {
     await probeAll(seconds, (line) => output.appendLine(line));
   } catch (error) {
-    output.appendLine(`Зонд: ошибка ${errorText(error)}`);
+    output.appendLine(`Probe: error ${errorText(error)}`);
   }
 }
 
@@ -474,7 +474,7 @@ const COMMANDS: ReadonlyArray<readonly [string, () => Promise<unknown> | void]> 
   ['kilo-remote.showLog', () => output.show()],
 ];
 
-// ─── Активация ──────────────────────────────────────────────────────────────────
+// ─── Activation ─────────────────────────────────────────────────────────────────
 
 export async function activate(extensionContext: vscode.ExtensionContext): Promise<void> {
   context = extensionContext;
@@ -492,17 +492,17 @@ export async function activate(extensionContext: vscode.ExtensionContext): Promi
   statusItem.show();
 
   if (process.platform !== 'linux') {
-    void vscode.window.showWarningMessage('Kilo Remote: обнаружение `kilo serve` читает /proc и работает только в Linux. В удалённом окне расширение должно работать на той же стороне, что и Kilo Code.');
+    void vscode.window.showWarningMessage('Kilo Remote: `kilo serve` discovery reads /proc and works on Linux only. In a remote window the extension must run on the same side as Kilo Code.');
   }
   if (typeof AbortSignal.any !== 'function') {
-    void vscode.window.showErrorMessage('Kilo Remote: версия Node во внутреннем процессе этого VS Code слишком старая (нужен AbortSignal.any).');
+    void vscode.window.showErrorMessage('Kilo Remote: the Node.js version in the internal process of this VS Code is too old (AbortSignal.any is required).');
     return;
   }
   const settings = readSettings();
   if (settings.autoStart && !(await stoppedManually())) await start(false);
 }
 
-/** Окно закрывается или перезагружается: сервер останавливается без метки — его подхватит другое окно. */
+/** The window is closing or reloading: the server stops without the marker — another window will take it over. */
 export async function deactivate(): Promise<void> {
   await stop(false);
 }

@@ -1,19 +1,19 @@
 /**
- * Подписка на `/event` экземпляров и раздача телефонам.
+ * Subscribing to instance `/event` streams and fanning them out to devices.
  *
- * Одно upstream-соединение на экземпляр, пока есть хоть один клиент; когда последний
- * уходит — соединения закрываются. Набор экземпляров сверяется с реестром (`reconcile`):
- * новый экземпляр подключается на лету, исчезнувший — закрывается. Обрыв потока
- * сообщается реестру (`onDisconnect`) — тот пересканирует `/proc`: сервер мог перезапуститься
- * на другом порту. Первое подключение и переподключение upstream'а рассылают события
- * `bridge.ready` и `bridge.reconnected` — страницы перечитывают данные: всё, что произошло
- * до подключения, до них не дошло. Исчезновение экземпляра — `bridge.removed`.
+ * One upstream connection per instance while at least one client exists; when the last one
+ * leaves, the connections are closed. The set of instances is reconciled with the registry (`reconcile`):
+ * a new instance connects on the fly, a vanished one is closed. A stream disconnect
+ * is reported to the registry (`onDisconnect`) — it rescans `/proc`: the server may have restarted
+ * on a different port. The first connect and the reconnect of an upstream broadcast the events
+ * `bridge.ready` and `bridge.reconnected` — pages re-read the data: everything that happened
+ * before the connection never reached them. An instance disappearing is `bridge.removed`.
  */
 import { isForwardableEvent, subscribeEvents } from './kiloClient.ts';
 import type { KiloClient, KiloClientOptions } from './kiloClient.ts';
 import type { Instance } from './discover.ts';
 
-/** Событие для телефона: событие Kilo с добавленным `dir` (каталог экземпляра) либо `bridge.ready` / `bridge.reconnected`. */
+/** Event for a device: a Kilo event with the added `dir` (instance directory) or `bridge.ready` / `bridge.reconnected`. */
 export interface BridgeEvent {
   dir: string;
   type: string;
@@ -23,25 +23,25 @@ export interface BridgeEvent {
 export type EventListener = (event: BridgeEvent) => void;
 
 export interface EventHub {
-  /** Подписать клиента; отписка возвращает функция. Первый клиент открывает upstream'ы, последний закрывает. */
+  /** Subscribe a client; the unsubscribe function is returned. The first client opens the upstreams, the last one closes them. */
   addClient(listener: EventListener): () => void;
-  /** Сверить набор экземпляров с реестром. */
+  /** Reconcile the set of instances with the registry. */
   reconcile(instances: readonly Instance[]): void;
-  /** Число открытых upstream-соединений. */
+  /** The number of open upstream connections. */
   upstreamCount(): number;
   close(): void;
 }
 
 export interface EventHubOptions {
   onDisconnect?(instance: Instance): void;
-  /** Параметры клиента (для тестов — короткая пауза переподключения). */
+  /** Client options (for tests — a short reconnect pause). */
   clientOptions?: KiloClientOptions;
 }
 
 export const BRIDGE_RECONNECTED = 'bridge.reconnected';
-/** Upstream экземпляра впервые подключился: события до этого момента не доставлялись. */
+/** An instance upstream connected for the first time: events before this moment were not delivered. */
 export const BRIDGE_READY = 'bridge.ready';
-/** Экземпляр исчез из реестра (закрыли окно VS Code): страница убирает его группу и перечитывает данные. */
+/** The instance disappeared from the registry (its VS Code window was closed): the page removes its group and re-reads the data. */
 export const BRIDGE_REMOVED = 'bridge.removed';
 
 function keyOf(instance: Instance): string {
@@ -66,7 +66,7 @@ export function createEventHub(getClient: (instance: Instance) => KiloClient, op
         if (isForwardableEvent(event)) emit({ ...event, dir: instance.directory });
       },
       onConnect: (count) => {
-        // первое соединение — страницы перечитывают данные (события до него потеряны), повторное — то же после обрыва
+        // first connection — pages re-read the data (events before it are lost), a reconnection — the same after a disconnect
         emit({ dir: instance.directory, type: count > 1 ? BRIDGE_RECONNECTED : BRIDGE_READY });
       },
       onDisconnect: () => options.onDisconnect?.(instance),
@@ -79,7 +79,7 @@ export function createEventHub(getClient: (instance: Instance) => KiloClient, op
     if (!upstream) return;
     upstream.close();
     upstreams.delete(key);
-    // пока upstream жил, страница знала экземпляр; без события его группа осталась бы со старыми строками
+    // while the upstream lived, the page knew about the instance; without the event its group would keep stale rows
     emit({ dir: upstream.instance.directory, type: BRIDGE_REMOVED });
   }
 

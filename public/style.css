@@ -1,4 +1,4 @@
-/* Kilo Remote — мобильная страница. Тёмная и светлая тема по системе, тач-цели ≥ 44 px. */
+/* Kilo Remote — the web app. Dark and light theme follow the system, touch targets ≥ 44 px. */
 
 :root {
   color-scheme: dark light;
@@ -104,7 +104,7 @@ select {
   margin: 8px 0 0;
 }
 
-/* ─── Кнопки и поля ─── */
+/* ─── Buttons and inputs ─── */
 
 .btn {
   min-height: 44px;
@@ -205,7 +205,7 @@ textarea.input {
   padding: 10px 0 10px 0.5em;
 }
 
-/* ─── Верхняя строка ─── */
+/* ─── Top bar ─── */
 
 .topbar {
   display: flex;
@@ -225,7 +225,7 @@ textarea.input {
   white-space: nowrap;
 }
 
-/* кнопка «включить уведомления» — один значок */
+/* the "enable notifications" button — a single icon */
 .btn-bell {
   padding: 0 10px;
   color: var(--muted);
@@ -273,7 +273,7 @@ textarea.input {
   font-size: 14px;
 }
 
-/* ─── Список ─── */
+/* ─── List ─── */
 
 .group {
   margin-bottom: 20px;
@@ -415,7 +415,7 @@ textarea.input {
   margin: 0;
 }
 
-/* ─── Карточки ─── */
+/* ─── Cards ─── */
 
 .card {
   background: var(--surface);
@@ -535,7 +535,7 @@ pre.codeblock,
   color: var(--muted);
 }
 
-/* ─── Переписка ─── */
+/* ─── Conversation ─── */
 
 .transcript {
   display: flex;
@@ -698,7 +698,7 @@ details.toggle[open] summary {
   font-size: 13px;
 }
 
-/* ─── Композер ─── */
+/* ─── Composer ─── */
 
 .session-body {
   flex: 1;
@@ -719,7 +719,7 @@ details.toggle[open] summary {
   flex: 1;
 }
 
-/* ─── Форма новой сессии ─── */
+/* ─── New session form ─── */
 
 .form {
   display: flex;
@@ -736,7 +736,7 @@ details.toggle[open] summary {
   color: var(--muted);
 }
 
-/* ─── Тосты ─── */
+/* ─── Toasts ─── */
 
 .toasts {
   position: fixed;

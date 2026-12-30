@@ -1,13 +1,13 @@
 /**
- * Kilo Remote — мобильная страница моста к сессиям Kilo Code.
+ * Kilo Remote — the web app served by the bridge to Kilo Code sessions.
  *
- * Ванильный ES-модуль без сборки. Разметка — только createElement/textContent: текст агента,
- * заголовки и вывод команд — недоверенные данные, в HTML они не попадают.
- * Экраны: PIN, список сессий (`#/`), сессия (`#/s?dir=&id=`), новая сессия (`#/new`).
- * Живые обновления — один EventSource('/api/events') на экран; дельты токенов мост не шлёт,
- * страница перечитывает данные (список — не чаще 500 мс, сообщения — не чаще 1000 мс).
- * Уведомления о завершении хода и вопросах агента — в notify.js: оба экрана передают туда
- * перечитанные статусы, события других экземпляров (второе окно VS Code) тоже отслеживаются.
+ * A vanilla ES module without a build step. Markup uses only createElement/textContent: agent text,
+ * titles, and command output are untrusted data and never reach HTML.
+ * Screens: PIN, session list (`#/`), session (`#/s?dir=&id=`), new session (`#/new`).
+ * Live updates — one EventSource('/api/events') per screen; the bridge does not send token deltas,
+ * so the page re-fetches data (the list at most every 500 ms, messages at most every 1000 ms).
+ * Notifications about finished turns and agent questions live in notify.js: both screens pass
+ * the re-read statuses there; events from other instances (a second VS Code window) are tracked too.
  */
 
 import { announce, notificationPermission, projectOf, requestNotifications, toast, trackSessions } from './notify.js';
@@ -16,7 +16,7 @@ const app = document.getElementById('app');
 
 // ─── DOM ──────────────────────────────────────────────────────────────────────
 
-/** Элемент с атрибутами и детьми; `class`, `text`, `dataset`, `on*` — особым образом. */
+/** An element with attributes and children; `class`, `text`, `dataset`, `on*` get special handling. */
 function el(tag, attrs = {}, children = []) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs)) {
@@ -55,7 +55,7 @@ class ApiError extends Error {
   }
 }
 
-/** Запрос к мосту; ответ 401 переводит страницу на экран PIN. */
+/** A request to the bridge; a 401 response moves the page to the PIN screen. */
 async function api(path, { method = 'GET', body } = {}) {
   let response;
   try {
@@ -65,11 +65,11 @@ async function api(path, { method = 'GET', body } = {}) {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new ApiError(0, 'network', 'Нет связи с мостом');
+    throw new ApiError(0, 'network', 'No connection to the bridge');
   }
   if (response.status === 401 && !path.startsWith('/api/pin')) {
     showPin();
-    throw new ApiError(401, 'unauthorized', 'Нужен PIN');
+    throw new ApiError(401, 'unauthorized', 'PIN required');
   }
   let data = null;
   try {
@@ -79,14 +79,14 @@ async function api(path, { method = 'GET', body } = {}) {
   }
   if (!response.ok) {
     const detail = data && typeof data === 'object' ? data : {};
-    throw new ApiError(response.status, String(detail.error ?? 'error'), String(detail.message ?? `Ошибка ${response.status}`));
+    throw new ApiError(response.status, String(detail.error ?? 'error'), String(detail.message ?? `Error ${response.status}`));
   }
   return data;
 }
 
-// ─── Время ────────────────────────────────────────────────────────────────────
+// ─── Time ─────────────────────────────────────────────────────────────────────
 
-const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 function plural(count, forms) {
   const tens = Math.abs(count) % 100;
@@ -102,28 +102,28 @@ function hoursMinutes(ms) {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-/** «сегодня, 14:05» → «29 декабря, 14:05» для дальних дат. */
+/** "today, 14:05" → "29 December, 14:05" for older dates. */
 function formatMoment(ms) {
   const d = new Date(ms);
   return `${d.getDate()} ${MONTHS[d.getMonth()]}, ${hoursMinutes(ms)}`;
 }
 
-/** Относительное время на русском: «только что», «5 минут назад», «вчера, 21:10». */
+/** Relative time: "just now", "5 minutes ago", "yesterday, 21:10". */
 function formatAgo(ms, now = Date.now()) {
   const minutes = Math.floor(Math.max(0, now - ms) / 60_000);
-  if (minutes < 1) return 'только что';
-  if (minutes < 60) return `${minutes} ${plural(minutes, ['минута', 'минуты', 'минут'])} назад`;
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} ${plural(minutes, ['minute', 'minutes', 'minutes'])} ago`;
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} ${plural(hours, ['час', 'часа', 'часов'])} назад`;
+  if (hours < 24) return `${hours} ${plural(hours, ['hour', 'hours', 'hours'])} ago`;
   const days = Math.floor(hours / 24);
-  if (days === 1) return `вчера, ${hoursMinutes(ms)}`;
-  if (days < 7) return `${days} ${plural(days, ['день', 'дня', 'дней'])} назад`;
+  if (days === 1) return `yesterday, ${hoursMinutes(ms)}`;
+  if (days < 7) return `${days} ${plural(days, ['day', 'days', 'days'])} ago`;
   return formatMoment(ms);
 }
 
-// ─── Текст ────────────────────────────────────────────────────────────────────
+// ─── Text ─────────────────────────────────────────────────────────────────────
 
-/** Абзацы, блоки кода ```…``` и `код` в строке — только текстовые узлы. */
+/** Paragraphs, ```…``` code blocks and `code` in a string — text nodes only. */
 function renderRich(text) {
   const fragment = document.createDocumentFragment();
   const blocks = String(text ?? '').split('```');
@@ -152,7 +152,7 @@ function inlineCode(text) {
 
 const TOOL_ICON = { completed: '✓', running: '⟳', error: '✕', pending: '◌' };
 
-/** Одна строка о вызове инструмента: `bash · npm test · ✓ 12 с`. */
+/** One line about a tool call: `bash · npm test · ✓ 12 s`. */
 function toolSummary(tool, state) {
   const metadata = state?.metadata ?? {};
   const input = state?.input ?? {};
@@ -162,19 +162,19 @@ function toolSummary(tool, state) {
   const status = TOOL_ICON[state?.status] ? state.status : 'pending';
   const start = Number(state?.time?.start);
   const end = Number(state?.time?.end);
-  const seconds = start && end ? `${Math.max(1, Math.round((end - start) / 1000))} с` : '';
+  const seconds = start && end ? `${Math.max(1, Math.round((end - start) / 1000))} s` : '';
   return { status, text: `${tool} · ${summary.length > 60 ? `${summary.slice(0, 60)}…` : summary || '—'}`, seconds };
 }
 
-const STATUS_LABEL = { busy: 'Выполняется', waiting: 'Ждёт ответа', idle: 'Завершено' };
+const STATUS_LABEL = { busy: 'Running', waiting: 'Waiting for a reply', idle: 'Finished' };
 
-/** Метка статуса с точки зрения строки сессии. */
+/** The status label from the point of view of a session row. */
 function statusEl(row) {
-  const label = row.status === 'waiting' && row.pending > 1 ? `Ждёт ответа · ${row.pending}` : STATUS_LABEL[row.status] ?? row.status;
+  const label = row.status === 'waiting' && row.pending > 1 ? `Waiting for a reply · ${row.pending}` : STATUS_LABEL[row.status] ?? row.status;
   return el('span', { class: `status status-${row.status}` }, label);
 }
 
-// ─── Поток событий ────────────────────────────────────────────────────────────
+// ─── Event stream ─────────────────────────────────────────────────────────────
 
 let stream = null;
 
@@ -185,7 +185,7 @@ function closeStream() {
   }
 }
 
-/** EventSource: `bridge.open` при каждом (пере)подключении; обрыв — плашка «Нет связи». */
+/** EventSource: `bridge.open` on every (re)connect; a drop shows the "No connection" banner. */
 function openStream(handler, offline) {
   closeStream();
   const source = new EventSource('/api/events');
@@ -208,9 +208,9 @@ function openStream(handler, offline) {
   stream = source;
 }
 
-// ─── Утилиты ──────────────────────────────────────────────────────────────────
+// ─── Utilities ────────────────────────────────────────────────────────────────
 
-/** Не чаще `ms`; промежуточные вызовы схлопываются в один следующий. */
+/** At most once per `ms`; intermediate calls collapse into a single next call. */
 function throttle(fn, ms) {
   let last = 0;
   let timer = null;
@@ -231,7 +231,7 @@ function throttle(fn, ms) {
   };
 }
 
-/** Не запускает `fn` параллельно: вызов во время выполнения запоминается и выполняется после. */
+/** Does not run `fn` in parallel: a call made while running is remembered and runs afterwards. */
 function singleFlight(fn) {
   let running = false;
   let again = false;
@@ -264,7 +264,7 @@ function onVisible(refresh) {
   return () => document.removeEventListener('visibilitychange', listener);
 }
 
-// ─── Уведомления ──────────────────────────────────────────────────────────────
+// ─── Notifications ────────────────────────────────────────────────────────────
 
 function bellIcon() {
   const ns = 'http://www.w3.org/2000/svg';
@@ -277,24 +277,24 @@ function bellIcon() {
   return svg;
 }
 
-/** Кнопка «включить уведомления» — пока разрешение не запрошено (`default`); после ответа браузера — скрыта. */
+/** The "enable notifications" button — while permission is not requested yet (`default`); hidden after the browser answers. */
 function notificationButton() {
   if (notificationPermission() !== 'default') return null;
-  const button = el('button', { class: 'btn btn-ghost btn-bell', type: 'button', 'aria-label': 'Включить уведомления', title: 'Уведомления о завершении сессии' }, bellIcon());
+  const button = el('button', { class: 'btn btn-ghost btn-bell', type: 'button', 'aria-label': 'Enable notifications', title: 'Notifications when a session finishes' }, bellIcon());
   button.addEventListener('click', () => {
-    // запрос разрешения может висеть до ответа пользователя — кнопку блокируем сразу
+    // the permission request may hang until the user answers — disable the button right away
     button.disabled = true;
     void requestNotifications().then((result) => {
       toast(result === 'granted'
-        ? 'Уведомления включены: сообщение придёт, когда ход завершится или агент задаст вопрос'
-        : result === 'denied' ? 'Уведомления запрещены — разрешите их в настройках сайта' : 'Браузер не поддерживает уведомления, остаются сообщения на странице');
+        ? 'Notifications enabled: you will get a message when a turn finishes or the agent asks a question'
+        : result === 'denied' ? 'Notifications are blocked — allow them in the site settings' : 'The browser does not support notifications; on-page messages remain');
       button.remove();
     });
   });
   return button;
 }
 
-// ─── Экран PIN ────────────────────────────────────────────────────────────────
+// ─── PIN screen ───────────────────────────────────────────────────────────────
 
 let view = null;
 
@@ -315,9 +315,9 @@ function showPin(message = '') {
     pattern: '\\d{6}',
     maxlength: '6',
     placeholder: '000000',
-    'aria-label': 'PIN из шести цифр',
+    'aria-label': 'Six-digit PIN',
   });
-  const submit = el('button', { class: 'btn btn-primary', type: 'submit', disabled: true }, 'Войти');
+  const submit = el('button', { class: 'btn btn-primary', type: 'submit', disabled: true }, 'Sign in');
   input.addEventListener('input', () => {
     input.value = input.value.replace(/\D/g, '').slice(0, 6);
     submit.disabled = input.value.length !== 6;
@@ -329,33 +329,33 @@ function showPin(message = '') {
       e.preventDefault();
       if (submit.disabled) return;
       submit.disabled = true;
-      submit.textContent = 'Входим…';
+      submit.textContent = 'Signing in…';
       try {
         await api('/api/pin', { method: 'POST', body: { pin: input.value } });
         location.hash = '#/';
         if (location.hash === '#/' && !app.querySelector('.topbar')) render();
       } catch (err) {
-        error.textContent = err.status === 429 ? 'Слишком много попыток, подождите' : err.status === 401 ? 'Неверный PIN' : err.message;
+        error.textContent = err.status === 429 ? 'Too many attempts, try again later' : err.status === 401 ? 'Invalid PIN' : err.message;
         error.hidden = false;
         input.value = '';
         input.focus();
       } finally {
-        submit.textContent = 'Войти';
+        submit.textContent = 'Sign in';
         submit.disabled = input.value.length !== 6;
       }
     },
   }, [input, submit, error]);
   app.append(el('section', { class: 'pin-screen' }, [
     el('h1', {}, 'Kilo Remote'),
-    el('p', { class: 'muted' }, message || 'Введите PIN, напечатанный в терминале'),
+    el('p', { class: 'muted' }, message || 'Enter the PIN printed in the terminal'),
     form,
   ]));
   input.focus();
 }
 
-// ─── Список ───────────────────────────────────────────────────────────────────
+// ─── List ─────────────────────────────────────────────────────────────────────
 
-/** Список строк с обновлением на месте: существующие строки сохраняются, порядок — как в `rows`. */
+/** A list of rows updated in place: existing rows are kept, the order follows `rows`. */
 function renderRows(list, rows) {
   const existing = new Map([...list.children].map((li) => [li.dataset.id, li]));
   const keep = new Set();
@@ -368,7 +368,7 @@ function renderRows(list, rows) {
     clear(link);
     link.setAttribute('href', `#/s?dir=${encodeURIComponent(row.dir)}&id=${encodeURIComponent(row.id)}`);
     link.append(el('div', { class: 'row-main' }, [
-      el('span', { class: 'row-title' }, row.title || 'Без заголовка'),
+      el('span', { class: 'row-title' }, row.title || 'Untitled'),
       el('span', { class: 'row-sub' }, [statusEl(row), el('span', {}, formatAgo(row.time.updated))]),
     ]));
     if (cursor) cursor.after(li);
@@ -382,18 +382,18 @@ function renderRows(list, rows) {
 
 function renderList() {
   let closed = false;
-  // номер загрузки: ответ устаревшей (перекрытой новой) загрузки игнорируется — иначе статус
-  // сессии может «откатиться» назад и завершение будет показано дважды
+  // load generation: a response from a stale load (overlapped by a newer one) is ignored — otherwise
+  // the session status may "roll back" and the finish would be shown twice
   let generation = 0;
   const known = new Map();
-  const offline = el('div', { class: 'offline', hidden: true }, 'Нет связи с мостом');
-  const noInstances = el('p', { class: 'muted empty', hidden: true }, 'Экземпляры Kilo не найдены — откройте окно VS Code с расширением Kilo Code');
-  const groups = el('div', { class: 'groups' }, el('p', { class: 'muted' }, 'Загрузка…'));
+  const offline = el('div', { class: 'offline', hidden: true }, 'No connection to the bridge');
+  const noInstances = el('p', { class: 'muted empty', hidden: true }, 'No Kilo instances found — open a VS Code window with the Kilo Code extension');
+  const groups = el('div', { class: 'groups' }, el('p', { class: 'muted' }, 'Loading…'));
   app.append(
     el('header', { class: 'topbar' }, [
       el('h1', {}, 'Kilo Remote'),
       notificationButton(),
-      el('button', { class: 'btn', type: 'button', onclick: () => { location.hash = '#/new'; } }, 'Новая сессия'),
+      el('button', { class: 'btn', type: 'button', onclick: () => { location.hash = '#/new'; } }, 'New session'),
     ]),
     offline,
     noInstances,
@@ -404,9 +404,9 @@ function renderList() {
     let group = known.get(instance.directory);
     if (group) return group;
     const name = projectOf(instance.directory);
-    const badge = el('span', { class: 'badge badge-offline', hidden: true }, 'Экземпляр недоступен');
-    const rows = el('ul', { class: 'rows', 'aria-label': `Сессии ${name}` });
-    const empty = el('p', { class: 'muted empty', hidden: true }, 'Сессий нет');
+    const badge = el('span', { class: 'badge badge-offline', hidden: true }, 'Instance unavailable');
+    const rows = el('ul', { class: 'rows', 'aria-label': `Sessions: ${name}` });
+    const empty = el('p', { class: 'muted empty', hidden: true }, 'No sessions');
     const error = el('p', { class: 'error-text', hidden: true });
     const section = el('section', { class: 'group' }, [
       el('div', { class: 'group-head' }, [el('span', { class: 'group-name' }, name), el('span', { class: 'group-path muted' }, instance.directory), badge]),
@@ -434,7 +434,7 @@ function renderList() {
     if (closed || gen !== generation) return;
     if (known.size === 0) clear(groups);
     offline.hidden = true;
-    // окно VS Code закрылось — экземпляр исчез из реестра, его группа больше не нужна
+    // the VS Code window closed — the instance left the registry, its group is no longer needed
     for (const [directory, group] of known) {
       if (instances.some((instance) => instance.directory === directory)) continue;
       group.section.remove();
@@ -458,7 +458,7 @@ function renderList() {
         continue;
       }
       if (closed || gen !== generation) return;
-      // завершившиеся и ждущие ответа сессии — уведомление (переходы против прошлой загрузки)
+      // finished sessions and sessions waiting for a reply — notify (transitions against the previous load)
       trackSessions(instance.directory, rows);
       renderRows(group.rows, rows.map((row) => ({ ...row, dir: instance.directory })));
       group.empty.hidden = rows.length > 0;
@@ -481,20 +481,20 @@ function renderList() {
   };
 }
 
-// ─── Сессия ───────────────────────────────────────────────────────────────────
+// ─── Session ──────────────────────────────────────────────────────────────────
 
 function permissionCard(dir, item, onDone) {
   const metadata = item.metadata ?? {};
   const details = [];
-  for (const [label, value] of [['Команда', metadata.command], ['Описание', metadata.description], ['Файл', metadata.file_path], ['Каталог', metadata.cwd]]) {
+  for (const [label, value] of [['Command', metadata.command], ['Description', metadata.description], ['File', metadata.file_path], ['Directory', metadata.cwd]]) {
     if (typeof value === 'string' && value) details.push(el('div', {}, [el('dt', {}, label), el('dd', {}, value)]));
   }
-  const note = el('input', { class: 'input', placeholder: 'Пояснение для агента (необязательно)', 'aria-label': 'Пояснение для агента' });
-  const buttons = [['once', 'Разрешить', 'btn-primary'], ['always', 'Всегда', ''], ['reject', 'Отклонить', 'btn-danger']];
-  return el('section', { class: 'card card-pending', 'aria-label': 'Нужно разрешение' }, [
-    el('div', { class: 'card-title' }, 'Нужно разрешение'),
+  const note = el('input', { class: 'input', placeholder: 'Note for the agent (optional)', 'aria-label': 'Note for the agent' });
+  const buttons = [['once', 'Allow', 'btn-primary'], ['always', 'Always allow', ''], ['reject', 'Reject', 'btn-danger']];
+  return el('section', { class: 'card card-pending', 'aria-label': 'Permission required' }, [
+    el('div', { class: 'card-title' }, 'Permission required'),
     el('div', { class: 'perm-line' }, [
-      el('span', { class: 'perm-name' }, String(item.permission ?? 'действие')),
+      el('span', { class: 'perm-name' }, String(item.permission ?? 'action')),
       Array.isArray(item.patterns) && item.patterns.length ? el('span', { class: 'perm-patterns' }, item.patterns.join('  ')) : null,
     ]),
     details.length ? el('dl', { class: 'details' }, details) : null,
@@ -518,9 +518,9 @@ function permissionCard(dir, item, onDone) {
 
 function questionCard(dir, item, onDone) {
   const questions = Array.isArray(item.questions) ? item.questions : [];
-  // answers: по массиву строк на каждый вопрос — так ждёт Kilo (проверено на живом сервере)
+  // answers: one array of strings per question — that is the shape Kilo expects (verified against the live server)
   const answers = new Map();
-  const answerButton = el('button', { class: 'btn btn-primary', type: 'button', disabled: questions.length > 0 }, 'Ответить');
+  const answerButton = el('button', { class: 'btn btn-primary', type: 'button', disabled: questions.length > 0 }, 'Reply');
   const collect = () => {
     answerButton.disabled = !questions.every((_, i) => {
       const value = answers.get(i);
@@ -549,7 +549,7 @@ function questionCard(dir, item, onDone) {
       });
       control = el('div', { class: 'options' }, options);
     } else {
-      const input = el('textarea', { class: 'input', rows: '2', placeholder: String(q?.placeholder ?? 'Ответ'), 'aria-label': `Ответ на вопрос ${i + 1}` });
+      const input = el('textarea', { class: 'input', rows: '2', placeholder: String(q?.placeholder ?? 'Answer'), 'aria-label': `Answer to question ${i + 1}` });
       input.addEventListener('input', () => {
         answers.set(i, [input.value.trim()]);
         collect();
@@ -586,26 +586,26 @@ function questionCard(dir, item, onDone) {
         skip.disabled = false;
       }
     },
-  }, 'Пропустить');
-  return el('section', { class: 'card card-pending', 'aria-label': 'Вопрос агента' }, [
-    el('div', { class: 'card-title' }, 'Вопрос'),
+  }, 'Skip');
+  return el('section', { class: 'card card-pending', 'aria-label': 'Agent question' }, [
+    el('div', { class: 'card-title' }, 'Question'),
     blocks,
     el('div', { class: 'card-actions' }, [answerButton, skip]),
   ]);
 }
 
-/** Раскрытая строка инструмента: ввод JSON и вывод текстом, кнопка «Скопировать». */
+/** Expanded tool row: the input as JSON and the output as text, with a "Copy" button. */
 function toolBody(state) {
-  const copy = el('button', { class: 'btn', type: 'button' }, 'Скопировать');
+  const copy = el('button', { class: 'btn', type: 'button' }, 'Copy');
   copy.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(String(state?.output ?? ''));
-      copy.textContent = 'Скопировано';
+      copy.textContent = 'Copied';
     } catch {
-      copy.textContent = 'Не удалось скопировать';
+      copy.textContent = 'Copy failed';
     }
     setTimeout(() => {
-      copy.textContent = 'Скопировать';
+      copy.textContent = 'Copy';
     }, 1500);
   });
   let input;
@@ -615,15 +615,15 @@ function toolBody(state) {
     input = String(state?.input ?? '');
   }
   return el('div', { class: 'toggle-body' }, [
-    el('div', { class: 'label' }, 'Ввод'),
+    el('div', { class: 'label' }, 'Input'),
     el('pre', {}, el('code', {}, input)),
-    el('div', { class: 'label' }, 'Вывод'),
+    el('div', { class: 'label' }, 'Output'),
     el('pre', { class: 'tool-output' }, String(state?.output ?? '')),
     el('div', { class: 'copy-row' }, copy),
   ]);
 }
 
-/** Переписка: пользователь — пузыри справа, ассистент — слева; инструменты и рассуждения свёрнуты. */
+/** Conversation: user bubbles on the right, assistant on the left; tools and reasoning are collapsed. */
 function renderTranscript(container, messages, expanded) {
   const nearBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 80;
   clear(container);
@@ -636,7 +636,7 @@ function renderTranscript(container, messages, expanded) {
       if (part.type === 'text' && typeof part.text === 'string') {
         article.append(el('div', { class: 'bubble' }, renderRich(part.text)));
       } else if (part.type === 'reasoning' && typeof part.text === 'string' && part.text.trim()) {
-        article.append(toggle(part.id, `Рассуждение · ${part.text.length} знаков`, el('div', { class: 'toggle-body' }, el('p', { class: 'para' }, part.text)), expanded, '', null));
+        article.append(toggle(part.id, `Reasoning · ${part.text.length} chars`, el('div', { class: 'toggle-body' }, el('p', { class: 'para' }, part.text)), expanded, '', null));
       } else if (part.type === 'tool') {
         const summary = toolSummary(String(part.tool ?? 'tool'), part.state);
         const icon = el('span', { class: `tool-icon tool-icon-${summary.status}`, 'aria-hidden': 'true' }, TOOL_ICON[summary.status]);
@@ -671,17 +671,17 @@ function renderSession(dir, id) {
   let sending = false;
   let aborting = false;
 
-  const offline = el('div', { class: 'offline', hidden: true }, 'Нет связи с мостом');
-  const title = el('div', { class: 'session-title' }, 'Сессия');
+  const offline = el('div', { class: 'offline', hidden: true }, 'No connection to the bridge');
+  const title = el('div', { class: 'session-title' }, 'Session');
   const status = el('span', { class: 'status' }, '');
-  const abort = el('button', { class: 'btn btn-danger', type: 'button', disabled: true }, 'Остановить');
+  const abort = el('button', { class: 'btn btn-danger', type: 'button', disabled: true }, 'Stop');
   const pending = el('div', { class: 'pending' });
-  const transcript = el('div', { class: 'transcript' }, el('p', { class: 'muted' }, 'Загрузка…'));
-  const textarea = el('textarea', { class: 'input', rows: '1', placeholder: 'Промпт…', 'aria-label': 'Промпт' });
-  const send = el('button', { class: 'btn btn-primary', type: 'submit', disabled: true }, 'Отправить');
+  const transcript = el('div', { class: 'transcript' }, el('p', { class: 'muted' }, 'Loading…'));
+  const textarea = el('textarea', { class: 'input', rows: '1', placeholder: 'Prompt…', 'aria-label': 'Prompt' });
+  const send = el('button', { class: 'btn btn-primary', type: 'submit', disabled: true }, 'Send');
   app.append(
     el('header', { class: 'topbar session-bar' }, [
-      el('a', { class: 'btn btn-ghost', href: '#/' }, '← Список'),
+      el('a', { class: 'btn btn-ghost', href: '#/' }, '← List'),
       el('div', { class: 'session-head' }, [title, el('div', { class: 'session-sub' }, status)]),
       abort,
     ]),
@@ -702,19 +702,19 @@ function renderSession(dir, id) {
   function updateControls() {
     const blocked = sending || aborting || (row && row.status !== 'idle');
     send.disabled = blocked || !textarea.value.trim();
-    send.textContent = sending ? 'Отправляем…' : 'Отправить';
+    send.textContent = sending ? 'Sending…' : 'Send';
     textarea.disabled = sending;
     abort.disabled = aborting || !row || row.status === 'idle';
-    abort.textContent = aborting ? 'Останавливаем…' : 'Остановить';
+    abort.textContent = aborting ? 'Stopping…' : 'Stop';
   }
 
   function drawStatus() {
-    title.textContent = row?.title || 'Сессия';
+    title.textContent = row?.title || 'Session';
     clear(status);
     status.className = 'status';
     if (row) {
       status.className = `status status-${row.status}`;
-      status.textContent = row.status === 'waiting' && row.pending > 1 ? `Ждёт ответа · ${row.pending}` : STATUS_LABEL[row.status] ?? row.status;
+      status.textContent = row.status === 'waiting' && row.pending > 1 ? `Waiting for a reply · ${row.pending}` : STATUS_LABEL[row.status] ?? row.status;
     }
     updateControls();
   }
@@ -729,12 +729,12 @@ function renderSession(dir, id) {
     clear(pending);
     for (const item of permissions) pending.append(permissionCard(dir, item, onAnswered));
     for (const item of questions) pending.append(questionCard(dir, item, onAnswered));
-    // новый вопрос или разрешение — показать карточку, она важнее переписки
+    // a new question or permission — scroll the card into view; it matters more than the conversation
     if (appeared) pending.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }
 
-  // номер запроса статусов: ответ перекрытого запроса игнорируется (и для трекера — иначе
-  // устаревший статус «вернёт» сессию в busy, и завершение покажется дважды)
+  // status request sequence: a response overlapped by a newer request is ignored (also for the tracker — otherwise
+  // a stale status would put the session back to busy and the finish would be shown twice)
   let statusSeq = 0;
 
   async function loadStatus() {
@@ -743,7 +743,7 @@ function renderSession(dir, id) {
       const rows = await api(`/api/sessions?dir=${dirEnc}`);
       if (closed || seq !== statusSeq) return;
       row = rows.find((item) => item.id === id) ?? null;
-      // все сессии экземпляра — уведомления о завершении приходят и для остальных
+      // all sessions of the instance — finish notifications must arrive for the other sessions too
       trackSessions(dir, rows);
       drawStatus();
     } catch (err) {
@@ -751,8 +751,8 @@ function renderSession(dir, id) {
     }
   }
 
-  // другие экземпляры (второе окно VS Code): их события приходят в общий поток — следим
-  // за статусами их сессий, чтобы заметить завершение, не выходя из переписки
+  // other instances (a second VS Code window): their events arrive in the shared stream — track
+  // the statuses of their sessions to notice a finish without leaving the conversation
   const otherTrackers = new Map();
 
   function trackOther(otherDir) {
@@ -763,7 +763,7 @@ function renderSession(dir, id) {
           trackSessions(otherDir, await api(`/api/sessions?dir=${encodeURIComponent(otherDir)}`));
         } catch (err) {
           if (closed) return;
-          // 404 — окно закрылось, экземпляра больше нет
+          // 404 — the window closed, the instance is gone
           if (err.status === 404) otherTrackers.delete(otherDir);
           else if (err.status !== 401 && err.status !== 0) toast(err.message, true);
         }
@@ -778,7 +778,7 @@ function renderSession(dir, id) {
       const data = await api(`/api/pending?dir=${dirEnc}`);
       if (closed) return;
       drawPending(data);
-      if (pendingSignature) announce('Сессия ждёт ответа');
+      if (pendingSignature) announce('Session is waiting for a reply');
     } catch (err) {
       if (!closed && err.status !== 401 && err.status !== 0) toast(err.message, true);
     }
@@ -808,11 +808,11 @@ function renderSession(dir, id) {
     if (!text || send.disabled) return;
     sending = true;
     updateControls();
-    // поле очищаем сразу: сообщение уже видно в переписке; при ошибке возвращаем текст
+    // clear the field right away: the message is already visible in the conversation; restore the text on error
     textarea.value = '';
     grow();
     try {
-      // 200 — ответ ассистента, 202 — ход идёт в фоне; в обоих случаях следим по событиям
+      // 200 — an assistant reply, 202 — the turn continues in the background; either way follow the events
       await api('/api/prompt', { method: 'POST', body: { dir, id, text } });
       void loadStatus();
       void loadMessages();
@@ -849,7 +849,7 @@ function renderSession(dir, id) {
   };
   openStream((event) => {
     if (event.type.startsWith('bridge.')) {
-      // upstream другого экземпляра (пере)подключился — базовая линия статусов его сессий
+      // another instance's upstream (re)connected — re-baseline the statuses of its sessions
       if (event.dir && event.dir !== dir) trackOther(event.dir);
       refreshAll();
       return;
@@ -860,21 +860,21 @@ function renderSession(dir, id) {
     }
     const sessionID = event.properties?.sessionID;
     if (sessionID && sessionID !== id) {
-      // другая сессия этого экземпляра: её завершение тоже должно уведомить
+      // another session of this instance: its finish must notify too
       refreshStatus();
       return;
     }
     if (event.type.startsWith('message.')) refreshMessages();
     else if (event.type.startsWith('session.')) {
       if (event.type === 'session.deleted' && sessionID === id) {
-        toast('Сессия удалена');
+        toast('Session deleted');
         location.hash = '#/';
         return;
       }
       aborting = false;
       refreshAll();
     } else if (isSessionEvent(event)) {
-      // запрос появился или получил ответ — карточки и статус строки («Ждёт ответа») вместе
+      // a request appeared or got answered — refresh the cards and the row status ("Waiting for a reply") together
       void loadPending();
       refreshStatus();
     }
@@ -892,49 +892,49 @@ function renderSession(dir, id) {
   };
 }
 
-// ─── Новая сессия ─────────────────────────────────────────────────────────────
+// ─── New session ──────────────────────────────────────────────────────────────
 
 function renderNew() {
   let closed = false;
-  const select = el('select', { class: 'input', 'aria-label': 'Экземпляр Kilo' });
-  const title = el('input', { class: 'input', placeholder: 'Заголовок (необязательно)', 'aria-label': 'Заголовок' });
-  const prompt = el('textarea', { class: 'input', rows: '4', placeholder: 'Первый промпт', 'aria-label': 'Первый промпт' });
-  const create = el('button', { class: 'btn btn-primary', type: 'submit', disabled: true }, 'Создать');
+  const select = el('select', { class: 'input', 'aria-label': 'Kilo instance' });
+  const title = el('input', { class: 'input', placeholder: 'Title (optional)', 'aria-label': 'Title' });
+  const prompt = el('textarea', { class: 'input', rows: '4', placeholder: 'First prompt', 'aria-label': 'First prompt' });
+  const create = el('button', { class: 'btn btn-primary', type: 'submit', disabled: true }, 'Create');
   const error = el('p', { class: 'error-text', hidden: true });
-  const instanceLine = el('div', { class: 'muted' }, 'Загрузка экземпляров…');
+  const instanceLine = el('div', { class: 'muted' }, 'Loading instances…');
   prompt.addEventListener('input', () => {
     create.disabled = !prompt.value.trim() || !select.value;
   });
   app.append(
-    el('header', { class: 'topbar' }, [el('a', { class: 'btn btn-ghost', href: '#/' }, '← Список'), el('h1', {}, 'Новая сессия')]),
+    el('header', { class: 'topbar' }, [el('a', { class: 'btn btn-ghost', href: '#/' }, '← List'), el('h1', {}, 'New session')]),
     el('form', {
       class: 'form',
       onsubmit: async (e) => {
         e.preventDefault();
         if (create.disabled) return;
         create.disabled = true;
-        create.textContent = 'Создаём…';
+        create.textContent = 'Creating…';
         const dir = select.value;
         try {
           const session = await api('/api/sessions', { method: 'POST', body: { dir, title: title.value.trim() || undefined } });
           const sessionId = session?.id;
-          if (!sessionId) throw new ApiError(502, 'kilo_error', 'Kilo не вернул идентификатор сессии');
+          if (!sessionId) throw new ApiError(502, 'kilo_error', 'Kilo did not return a session id');
           location.hash = `#/s?dir=${encodeURIComponent(dir)}&id=${encodeURIComponent(sessionId)}`;
           try {
             await api('/api/prompt', { method: 'POST', body: { dir, id: sessionId, text: prompt.value.trim() } });
           } catch (err) {
-            if (err.status !== 401) toast(`Сессия создана, но промпт не отправлен: ${err.message}`, true);
+            if (err.status !== 401) toast(`Session created, but the prompt was not sent: ${err.message}`, true);
           }
         } catch (err) {
           if (err.status !== 401) {
             error.textContent = err.message;
             error.hidden = false;
           }
-          create.textContent = 'Создать';
+          create.textContent = 'Create';
           create.disabled = !prompt.value.trim();
         }
       },
-    }, [instanceLine, select, el('label', {}, ['Заголовок', title]), el('label', {}, ['Первый промпт', prompt]), create, error]),
+    }, [instanceLine, select, el('label', {}, ['Title', title]), el('label', {}, ['First prompt', prompt]), create, error]),
   );
 
   void (async () => {
@@ -942,7 +942,7 @@ function renderNew() {
       const instances = (await api('/api/instances')).filter((instance) => instance.alive !== false);
       if (closed) return;
       if (!instances.length) {
-        instanceLine.textContent = 'Нет доступных экземпляров Kilo';
+        instanceLine.textContent = 'No available Kilo instances';
         select.hidden = true;
         return;
       }
@@ -950,7 +950,7 @@ function renderNew() {
         select.append(el('option', { value: instance.directory }, projectOf(instance.directory)));
       }
       select.hidden = instances.length === 1;
-      instanceLine.textContent = instances.length === 1 ? `Экземпляр: ${select.textContent}` : '';
+      instanceLine.textContent = instances.length === 1 ? `Instance: ${select.textContent}` : '';
       create.disabled = !prompt.value.trim();
     } catch (err) {
       if (!closed && err.status !== 401) instanceLine.textContent = err.message;
@@ -964,7 +964,7 @@ function renderNew() {
   };
 }
 
-// ─── Маршрутизатор ────────────────────────────────────────────────────────────
+// ─── Router ───────────────────────────────────────────────────────────────────
 
 function parseHash() {
   const raw = location.hash.replace(/^#/, '') || '/';

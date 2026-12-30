@@ -1,6 +1,6 @@
 /**
- * PIN крупно — пять строк по три колонки на цифру: для баннера в терминале (CLI)
- * и панели расширения VS Code.
+ * PIN rendered large — five rows of three columns per digit: for the terminal banner (CLI)
+ * and the VS Code extension panel.
  */
 const DIGITS: Readonly<Record<string, string[]>> = {
   '0': ['███', '█ █', '█ █', '█ █', '███'],
@@ -15,7 +15,7 @@ const DIGITS: Readonly<Record<string, string[]>> = {
   '9': ['███', '█ █', '███', '  █', '███'],
 };
 
-/** PIN крупно — пять строк по три колонки на цифру; неизвестный символ — пустая колонка. */
+/** PIN rendered large — five rows of three columns per digit; an unknown character is a blank column. */
 export function bigPin(pin: string): string[] {
   const rows: string[] = ['', '', '', '', ''];
   for (const digit of pin) {

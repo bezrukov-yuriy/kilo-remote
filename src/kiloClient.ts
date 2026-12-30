@@ -1,40 +1,40 @@
 /**
- * Клиент сервера `kilo serve` — тот же API, которым пользуется вебвью расширения.
+ * Client of the `kilo serve` server — the same API the extension webview uses.
  *
- * Формы ответов зафиксированы зондом (`src/probe.ts`) на Kilo Code 7.11.3:
- * `/session` — массив `{id, parentID?, title, time: {created, updated}, …}`;
+ * Response shapes were pinned by the probe (`src/probe.ts`) on Kilo Code 7.11.3:
+ * `/session` — an array `{id, parentID?, title, time: {created, updated}, …}`;
  * `/session/status` — `{<sessionID>: {type: "busy" | "retry" | "idle"}}`;
- * `/permission` и `/question` — массивы ожидающих запросов `{id, sessionID, …}`;
- * `/session/{id}/message` — массив `{info: {id, role, time, …}, parts: [...]}`;
- * `/event` — SSE, каждая запись `data:` — JSON `{id, type, properties}` (без `event:`).
+ * `/permission` and `/question` — arrays of pending requests `{id, sessionID, …}`;
+ * `/session/{id}/message` — an array `{info: {id, role, time, …}, parts: [...]}`;
+ * `/event` — SSE, every `data:` record is JSON `{id, type, properties}` (no `event:`).
  *
- * Неудача — результат `{ ok: false, error }`, без исключений через границу модуля.
- * Части переписки мост не разбирает — передаёт как есть.
+ * Failure is a `{ ok: false, error }` result — no exceptions cross the module boundary.
+ * The bridge does not parse conversation parts — it passes them through as is.
  */
 import { authorizationHeader, baseUrl, withDirectory } from './discover.ts';
 import type { Instance } from './discover.ts';
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: KiloError };
 
-/** Ошибка обращения к серверу Kilo: таймаут, сеть, HTTP-статус или не-JSON. */
+/** Error talking to the Kilo server: timeout, network, HTTP status or non-JSON. */
 export interface KiloError {
   code: 'timeout' | 'network' | 'http' | 'parse';
-  /** Статус HTTP-ответа, если ответ был. */
+  /** HTTP status of the response, if there was one. */
   status?: number;
   message: string;
 }
 
 export const REQUEST_TIMEOUT_MS = 30_000;
-/** Промпт: `POST /session/{id}/message` отвечает сообщением ассистента — то есть после всего хода агента. */
+/** Prompt: `POST /session/{id}/message` responds with the assistant message — that is, after the whole agent turn. */
 export const PROMPT_TIMEOUT_MS = 30 * 60 * 1000;
 export const RECONNECT_MIN_MS = 1_000;
 export const RECONNECT_MAX_MS = 30_000;
-/** Соединение, проживший дольше, считается стабильным — пауза переподключения начинается заново. */
+/** A connection that lived longer than this is stable — the reconnect pause starts over. */
 export const STABLE_CONNECTION_MS = 5_000;
 
-// ─── Разбор ответов ────────────────────────────────────────────────────────────
+// ─── Response parsing ──────────────────────────────────────────────────────────
 
-/** Сессия в списке — только поля, которые нужны мосту. */
+/** Session in the list — only the fields the bridge needs. */
 export interface SessionSummary {
   id: string;
   parentID: string | null;
@@ -43,20 +43,20 @@ export interface SessionSummary {
   updated: number;
 }
 
-/** Ожидающий ответа запрос (разрешение или вопрос) — только адрес; остальное уходит клиенту как есть. */
+/** Request awaiting a reply (permission or question) — only the address; the rest goes to clients as is. */
 export interface PendingItem {
   id: string;
   sessionID: string;
 }
 
-/** Строка сессии в ответе моста. */
+/** Session row in a bridge response. */
 export interface SessionRow {
   id: string;
   title: string;
   time: { created: number; updated: number };
-  /** `waiting` — есть неотвеченные запросы; `busy` — выполняется; иначе `idle`. */
+  /** `waiting` — there are unanswered requests; `busy` — an agent turn is running; otherwise `idle`. */
   status: 'busy' | 'waiting' | 'idle';
-  /** Число ожидающих разрешений и вопросов. */
+  /** Number of pending permissions and questions. */
   pending: number;
 }
 
@@ -64,7 +64,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** `/session` → `SessionSummary[]`; элементы без `id` пропускаются. */
+/** `/session` → `SessionSummary[]`; items without `id` are skipped. */
 export function parseSessions(body: unknown): SessionSummary[] {
   if (!Array.isArray(body)) return [];
   const out: SessionSummary[] = [];
@@ -92,7 +92,7 @@ export function parseStatuses(body: unknown): Record<string, string> {
   return out;
 }
 
-/** `/permission` или `/question` → элементы с `id` и `sessionID`; прочие пропускаются. */
+/** `/permission` or `/question` → items with `id` and `sessionID`; others are skipped. */
 export function parsePending(body: unknown): PendingItem[] {
   if (!Array.isArray(body)) return [];
   const out: PendingItem[] = [];
@@ -105,7 +105,7 @@ export function parsePending(body: unknown): PendingItem[] {
 
 const RUNNING_STATUSES: ReadonlySet<string> = new Set(['busy', 'retry']);
 
-/** Строки сессий: только корневые (без `parentID`), `waiting` важнее `busy`, по времени изменения (свежие сверху). */
+/** Session rows: only root sessions (no `parentID`), `waiting` beats `busy`, sorted by update time (freshest first). */
 export function buildSessionRows(
   sessions: readonly SessionSummary[],
   statuses: Readonly<Record<string, string>>,
@@ -127,16 +127,16 @@ export function buildSessionRows(
     .sort((a, b) => b.time.updated - a.time.updated);
 }
 
-/** Типы событий, которые мост передаёт телефонам; `*.delta` (поток токенов) не передаются — страницы перечитывают данные. */
+/** Event types the bridge forwards to clients; `*.delta` (token stream) are not forwarded — pages re-read the data. */
 const FORWARDED_PREFIXES = ['session.', 'message.', 'permission.', 'question.'] as const;
 
-/** Событие `/event` с известным `type`. */
+/** A `/event` event with a known `type`. */
 export interface KiloEvent {
   type: string;
   [key: string]: unknown;
 }
 
-/** Событие `/event` годно для передачи: известное семейство и не дельта. */
+/** A `/event` event fit for forwarding: known family and not a delta. */
 export function isForwardableEvent(event: unknown): event is KiloEvent {
   if (!isRecord(event)) return false;
   const type = event['type'];
@@ -144,14 +144,14 @@ export function isForwardableEvent(event: unknown): event is KiloEvent {
   return !type.endsWith('.delta') && FORWARDED_PREFIXES.some((prefix) => type.startsWith(prefix));
 }
 
-// ─── SSE-парсер ────────────────────────────────────────────────────────────────
+// ─── SSE parser ────────────────────────────────────────────────────────────────
 
 export interface SseBlock {
   event: string | null;
   data: string;
 }
 
-/** Разбирает один блок SSE (строки между пустыми строками): `data:` склеиваются переводом строки, `:` — комментарий. */
+/** Parses one SSE block (the lines between blank lines): `data:` fields are joined with newlines, `:` is a comment. */
 export function parseSseBlock(lines: readonly string[]): SseBlock | null {
   let event: string | null = null;
   const data: string[] = [];
@@ -168,7 +168,7 @@ export function parseSseBlock(lines: readonly string[]): SseBlock | null {
   return { event, data: data.join('\n') };
 }
 
-/** Инкрементальный парсер потока SSE: кормите кусками текста, блоки приходят в `onBlock`. */
+/** Incremental SSE stream parser: feed it text chunks, blocks arrive in `onBlock`. */
 export function createSseParser(onBlock: (block: SseBlock) => void): { feed(text: string): void } {
   let buffer = '';
   let lines: string[] = [];
@@ -197,17 +197,17 @@ export function createSseParser(onBlock: (block: SseBlock) => void): { feed(text
 export interface KiloClientOptions {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
-  /** Пауза переподключения SSE для тестов. */
+  /** SSE reconnect pause, for tests. */
   reconnectMinMs?: number;
 }
 
 export interface KiloClient {
   instance: Instance;
-  /** `GET <path>` — `directory` добавляется сам. */
+  /** `GET <path>` — `directory` is added automatically. */
   get(pathname: string): Promise<Result<unknown>>;
-  /** `POST <path>` с JSON-телом; `timeoutMs` — своя длительность ожидания (промпт ждёт ответа ассистента). */
+  /** `POST <path>` with a JSON body; `timeoutMs` — its own wait duration (a prompt waits for the assistant reply). */
   post(pathname: string, body?: unknown, options?: { timeoutMs?: number }): Promise<Result<unknown>>;
-  /** Адрес потока событий — `/event?directory=…`. */
+  /** Event stream URL — `/event?directory=…`. */
   eventsUrl(): string;
 }
 
@@ -223,12 +223,12 @@ function errorFromBody(text: string): string {
       if (typeof parsed.error === 'string') return parsed.error;
     }
   } catch {
-    // не JSON — берём текст
+    // not JSON — fall back to the raw text
   }
-  return text.slice(0, 200) || 'нет описания';
+  return text.slice(0, 200) || 'no description';
 }
 
-/** Клиент экземпляра: `fetch` на loopback с Basic-авторизацией, таймаут, результаты без исключений. */
+/** Instance client: `fetch` on loopback with Basic auth, timeouts, exception-free results. */
 export function createKiloClient(instance: Instance, options: KiloClientOptions = {}): KiloClient {
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
@@ -248,13 +248,13 @@ export function createKiloClient(instance: Instance, options: KiloClientOptions 
       try {
         return { ok: true, value: JSON.parse(text) as unknown };
       } catch {
-        return { ok: false, error: { code: 'parse', message: 'ответ сервера — не JSON' } };
+        return { ok: false, error: { code: 'parse', message: 'server response is not JSON' } };
       }
     } catch (error) {
       const aborted = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
       return aborted
-        ? { ok: false, error: { code: 'timeout', message: 'сервер не ответил вовремя' } }
-        : { ok: false, error: { code: 'network', message: 'сервер недоступен' } };
+        ? { ok: false, error: { code: 'timeout', message: 'server did not respond in time' } }
+        : { ok: false, error: { code: 'network', message: 'server unreachable' } };
     }
   }
 
@@ -266,14 +266,14 @@ export function createKiloClient(instance: Instance, options: KiloClientOptions 
   };
 }
 
-// ─── Поток событий ─────────────────────────────────────────────────────────────
+// ─── Event stream ──────────────────────────────────────────────────────────────
 
 export interface SseHandler {
-  /** Разобранный JSON блока `data:` (не-JSON пропускается). */
+  /** Parsed JSON of a `data:` block (non-JSON is skipped). */
   onEvent(event: unknown): void;
-  /** Счётчик успешных соединений: 1 — первое, больше — переподключение. */
+  /** Successful connection counter: 1 — the first, higher — a reconnect. */
   onConnect(count: number): void;
-  /** Поток оборвался — перед паузой переподключения. */
+  /** The stream dropped — before the reconnect pause. */
   onDisconnect?(): void;
 }
 
@@ -292,9 +292,9 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /**
- * Подписка на `/event` экземпляра с переподключением: экспоненциальная пауза от
- * `RECONNECT_MIN_MS` до `RECONNECT_MAX_MS`; соединение, прожившее `STABLE_CONNECTION_MS`, сбрасывает паузу.
- * Закрывается через `close()` или отменой `signal`.
+ * Subscription to an instance's `/event` stream with reconnection: exponential pause from
+ * `RECONNECT_MIN_MS` up to `RECONNECT_MAX_MS`; a connection that lived `STABLE_CONNECTION_MS` resets the pause.
+ * Closed via `close()` or by aborting `signal`.
  */
 export function subscribeEvents(client: KiloClient, handler: SseHandler, signal: AbortSignal, options: KiloClientOptions = {}): { close(): void } {
   const controller = new AbortController();
@@ -321,7 +321,7 @@ export function subscribeEvents(client: KiloClient, handler: SseHandler, signal:
           try {
             handler.onEvent(JSON.parse(block.data) as unknown);
           } catch {
-            // не-JSON в data игнорируется
+            // non-JSON in data is ignored
           }
         });
         for (;;) {
@@ -330,7 +330,7 @@ export function subscribeEvents(client: KiloClient, handler: SseHandler, signal:
           parser.feed(decoder.decode(value, { stream: true }));
         }
       } catch {
-        // обрыв соединения или остановка — ниже
+        // connection dropped or shutdown — handled below
       }
       if (stop.aborted) break;
       handler.onDisconnect?.();

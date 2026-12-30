@@ -1,6 +1,6 @@
 /**
- * Минимальный мок API VS Code для smoke-проверки собранного бандла (`scripts/smoke-extension.mjs`):
- * только то, что использует `src/extension.ts`. Состояние мока — в `state`, его читает smoke-скрипт.
+ * Minimal mock of the VS Code API for smoke-checking the built bundle (`scripts/smoke-extension.mjs`):
+ * only what `src/extension.ts` uses. The mock state lives in `state`, which the smoke script reads.
  */
 export const state = {
   commands: new Map(),

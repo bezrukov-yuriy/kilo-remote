@@ -1,11 +1,11 @@
 /**
- * Запуск моста целиком — общий для CLI (`main.ts`) и расширения VS Code (`extension.ts`):
- * хранилище сессий, PIN, реестр экземпляров, подписки на события, HTTP-сервер.
+ * Starting the bridge as a whole — shared by the CLI (`main.ts`) and the VS Code extension (`extension.ts`):
+ * session store, PIN, instance registry, event subscriptions, HTTP server.
  *
- * Ошибка запуска (порт занят, недоступный адрес) — результат `{ ok: false, error }` с кодом
- * syscall (`EADDRINUSE`, `EACCES`, `EADDRNOTAVAIL`, …) или `listen`, если кода нет; таймеры и
- * подписки при этом освобождаются. Обработчики `process.on` здесь не регистрируются —
- * это забота CLI: расширение работает внутри процесса VS Code.
+ * A start error (port busy, unavailable address) is the result `{ ok: false, error }` with a syscall
+ * code (`EADDRINUSE`, `EACCES`, `EADDRNOTAVAIL`, …) or `listen` when there is no code; timers and
+ * subscriptions are released in that case. `process.on` handlers are not registered here —
+ * that is the CLI's job: the extension runs inside the VS Code process.
  */
 import path from 'node:path';
 import { createRateLimiter, createSessionStore, generatePin } from './auth.ts';
@@ -19,66 +19,66 @@ import { createBridgeServer } from './server.ts';
 import type { BridgeServer } from './server.ts';
 
 export interface BridgeOptions {
-  /** Порт; `0` — любой свободный (фактический — в `BridgeHandle.port`). */
+  /** Port; `0` — any free one (the actual one is in `BridgeHandle.port`). */
   port: number;
   host: string;
-  /** Каталог статики мобильной страницы (`public/`). */
+  /** Directory of the web page static files (`public/`). */
   publicDir: string;
-  /** Файл сессий телефонов; по умолчанию `<stateDir>/sessions.json`. */
+  /** Device session file; by default `<stateDir>/sessions.json`. */
   sessionsFile?: string;
-  /** Параметры реестра экземпляров (в тестах — фикстуры `/proc`, без фонового сканирования). */
+  /** Instance registry options (in tests — `/proc` fixtures, without background scanning). */
   registry?: RegistryOptions;
-  /** Ошибка обработки запроса к мосту (по умолчанию — `console.error`). */
+  /** Bridge request handling error (by default — `console.error`). */
   onError?: (message: string, error: unknown) => void;
-  /** Предупреждение хранилища сессий (по умолчанию — `console.error`). */
+  /** Session store warning (by default — `console.error`). */
   warn?: (message: string) => void;
-  /** Сменён набор экземпляров `kilo serve` (pid, порт или каталог). */
+  /** The set of `kilo serve` instances changed (pid, port or directory). */
   onInstances?: (instances: readonly Instance[]) => void;
 }
 
 export interface BridgeError {
-  /** Код ошибки `listen` (`EADDRINUSE`, `EACCES`, `EADDRNOTAVAIL`, …) или `listen`, если кода нет. */
+  /** The `listen` error code (`EADDRINUSE`, `EACCES`, `EADDRNOTAVAIL`, …) or `listen` when there is no code. */
   code: string;
   message: string;
 }
 
 export type StartResult = { ok: true; bridge: BridgeHandle } | { ok: false; error: BridgeError };
 
-/** Запущенный мост: параметры этого запуска, экземпляры, остановка. */
+/** A running bridge: this start's parameters, instances, stop. */
 export interface BridgeHandle {
-  /** PIN этого запуска — новый при каждом запуске. */
+  /** The PIN of this start — new on every start. */
   readonly pin: string;
-  /** Фактический порт (при `port: 0` — назначенный системой). */
+  /** The actual port (with `port: 0` — assigned by the system). */
   readonly port: number;
   readonly host: string;
-  /** Экземпляры последнего сканирования `/proc`. */
+  /** Instances from the last `/proc` scan. */
   instances(): readonly Instance[];
-  /** Экземпляры для показа (`{directory, alive}`): пересканирует и проверяет здоровье каждого. */
+  /** Instances for display (`{directory, alive}`): rescans and health-checks each one. */
   listInstances(): Promise<PublicInstance[]>;
-  /** Удалить все сессионные токены телефонов (как `--reset`); завершается после записи файла. */
+  /** Delete all device session tokens (like `--reset`); completes after the file is written. */
   resetSessions(): Promise<void>;
-  /** Остановить сервер и освободить таймеры; повторный вызов — без действия. */
+  /** Stop the server and release timers; calling again is a no-op. */
   stop(): Promise<void>;
 }
 
-/** Файл сессий по умолчанию — `~/.config/kilo-remote/sessions.json`. */
+/** The default session file — `~/.config/kilo-remote/sessions.json`. */
 export function defaultSessionsFile(): string {
   return path.join(stateDir(), SESSIONS_FILE);
 }
 
-/** Экземпляры одной строкой: имя каталога и порт; пусто — подсказка открыть окно с Kilo Code. */
+/** Instances as one line: directory name and port; empty — a hint to open a window with Kilo Code. */
 export function describeInstances(instances: readonly Instance[]): string {
-  if (instances.length === 0) return 'не найдены — откройте окно VS Code с расширением Kilo Code';
+  if (instances.length === 0) return 'not found — open a VS Code window with the Kilo Code extension';
   return instances.map((instance) => `${path.basename(instance.directory) || instance.directory} (127.0.0.1:${instance.port})`).join('  ');
 }
 
 function listenError(error: unknown, host: string, port: number): BridgeError {
   const code = typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string' ? error.code : 'listen';
-  const message = `Не удалось запустить сервер на ${host}:${port}: ${error instanceof Error ? error.message : String(error)}`;
+  const message = `Failed to start the server on ${host}:${port}: ${error instanceof Error ? error.message : String(error)}`;
   return { code, message };
 }
 
-/** Запускает мост: хранилище сессий → PIN → реестр → подписки → сервер → первое сканирование. */
+/** Starts the bridge: session store → PIN → registry → subscriptions → server → first scan. */
 export async function startBridge(options: BridgeOptions): Promise<StartResult> {
   const sessionsFile = options.sessionsFile ?? defaultSessionsFile();
   const store = await createSessionStore(sessionsFile, { warn: options.warn });
@@ -137,7 +137,7 @@ export async function startBridge(options: BridgeOptions): Promise<StartResult> 
   return { ok: true, bridge };
 }
 
-/** Удалить все сессионные токены телефонов без запуска сервера — то же, что `npm start -- --reset`. */
+/** Delete all device session tokens without starting the server — the same as `npm start -- --reset`. */
 export async function resetSessionStore(sessionsFile: string, warn?: (message: string) => void): Promise<void> {
   const store: SessionStore = await createSessionStore(sessionsFile, { warn });
   store.reset();

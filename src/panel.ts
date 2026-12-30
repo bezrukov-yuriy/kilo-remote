@@ -1,18 +1,18 @@
 /**
- * Панель расширения «Kilo Remote»: статус, PIN крупно, адреса для телефона (кнопки «Копировать»
- * и «Открыть»), экземпляры `kilo serve`, действия. HTML без зависимостей; стили — переменные
- * темы VS Code.
+ * The "Kilo Remote" extension panel: status, PIN rendered large, access URLs (with "Copy"
+ * and "Open" buttons), `kilo serve` instances, actions. Dependency-free HTML; styles are
+ * VS Code theme variables.
  *
- * Чистая функция: `vscode` не импортируется, поэтому проверяется тестами под Node. Инлайн-скрипт —
- * только с nonce (CSP вебвью), DOM без innerHTML: кнопки шлют команды расширению через
- * `vscode.postMessage`, расширение отвечает `{ type: 'copied', text }` для отметки на кнопке.
- * В HTML подставляются только экранированные строки; пароль экземпляра в состояние не попадает.
+ * Pure function: `vscode` is not imported, so it is tested under Node. The inline script is
+ * nonce-gated only (webview CSP), DOM without innerHTML: buttons send commands to the extension
+ * via `vscode.postMessage`, the extension replies with `{ type: 'copied', text }` to mark the button.
+ * Only escaped strings are substituted into the HTML; the instance password never enters the state.
  */
 import { bigPin } from './pin.ts';
 
 export type BridgeStatus = 'stopped' | 'starting' | 'running' | 'port-busy';
 
-/** Экземпляр `kilo serve` для показа — без pid и пароля. */
+/** A `kilo serve` instance to display — no pid or password. */
 export interface PanelInstance {
   directory: string;
   port: number;
@@ -20,20 +20,20 @@ export interface PanelInstance {
 
 export interface PanelState {
   status: BridgeStatus;
-  /** PIN текущего запуска; вне `running` — null. */
+  /** PIN of the current run; null outside `running`. */
   pin: string | null;
-  /** Адреса для телефона: LAN первыми, `localhost` последним. */
+  /** Access URLs: LAN first, `localhost` last. */
   addresses: string[];
   port: number;
-  /** Экземпляры последнего сканирования `/proc`. */
+  /** Instances from the last `/proc` scan. */
   instances: readonly PanelInstance[];
-  /** Пояснение к статусу (что делать дальше). */
+  /** Status hint (what to do next). */
   hint: string | null;
-  /** Текст последней ошибки запуска. */
+  /** Text of the last start error. */
   error: string | null;
 }
 
-/** Команда кнопки панели → расширение. `text` — адрес или PIN для `copy`/`open`. */
+/** Panel button command → extension. `text` is an address or PIN for `copy`/`open`. */
 export interface PanelMessage {
   command: 'start' | 'stop' | 'restart' | 'reset' | 'open' | 'copy' | 'log';
   text?: string;
@@ -41,7 +41,7 @@ export interface PanelMessage {
 
 export const PANEL_COMMANDS: ReadonlySet<string> = new Set<PanelMessage['command']>(['start', 'stop', 'restart', 'reset', 'open', 'copy', 'log']);
 
-/** Экранирование HTML-текста и значений атрибутов. */
+/** Escapes HTML text and attribute values. */
 export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (char) => {
     switch (char) {
@@ -59,7 +59,7 @@ export function escapeHtml(text: string): string {
   });
 }
 
-/** Понятное сообщение вебвью или null (данные вебвью недоверенные — форма проверяется). */
+/** A well-formed webview message or null (webview data is untrusted — the shape is validated). */
 export function parsePanelMessage(value: unknown): PanelMessage | null {
   if (typeof value !== 'object' || value === null) return null;
   const record = value as Record<string, unknown>;
@@ -112,7 +112,7 @@ const SCRIPT = `
     for (const button of document.querySelectorAll('button[data-command="copy"]')) {
       if (button.dataset.text !== data.text) continue;
       const label = button.textContent;
-      button.textContent = 'Скопировано';
+      button.textContent = 'Copied';
       setTimeout(() => { button.textContent = label; }, 1500);
     }
   });
@@ -133,8 +133,8 @@ function sectionPin(state: PanelState): string {
   <h2>PIN</h2>
   <div class="pin-value">${escapeHtml(state.pin)}</div>
   <pre class="pin-big">${big}</pre>
-  ${button('copy', 'Копировать PIN', { text: state.pin, secondary: true })}
-  <p class="hint">PIN новый при каждом запуске. Телефоны, уже вошедшие, остаются в системе 30 дней.</p>
+  ${button('copy', 'Copy PIN', { text: state.pin, secondary: true })}
+  <p class="hint">A new PIN is generated on every start. Devices that are already signed in stay signed in for 30 days.</p>
 </section>`;
 }
 
@@ -142,46 +142,46 @@ function sectionAddresses(state: PanelState): string {
   if (state.status !== 'running') return '';
   const items = state.addresses.map((address) => {
     const local = address.includes('localhost');
-    return `<li><code>${escapeHtml(address)}</code>${button('copy', 'Копировать', { text: address })}${local ? button('open', 'Открыть в браузере', { text: address, secondary: true }) : ''}</li>`;
+    return `<li><code>${escapeHtml(address)}</code>${button('copy', 'Copy', { text: address })}${local ? button('open', 'Open in Browser', { text: address, secondary: true }) : ''}</li>`;
   });
   return `
 <section>
-  <h2>Адрес для телефона</h2>
-  <p class="hint">Телефон — в той же сети; открывать по IP или имени хоста, не по localhost.</p>
+  <h2>Access URLs</h2>
+  <p class="hint">Open from another device in the same network — use the IP or host name, not localhost.</p>
   <ul>${items.join('')}</ul>
 </section>`;
 }
 
 function sectionInstances(state: PanelState): string {
   const list = state.instances.map((instance) => `<li><code>${escapeHtml(directoryName(instance.directory))}</code> <span class="muted" title="${escapeHtml(instance.directory)}">127.0.0.1:${instance.port}</span></li>`);
-  const body = list.length > 0 ? `<ul>${list.join('')}</ul>` : '<p class="hint">не найдены — откройте окно VS Code с расширением Kilo Code</p>';
+  const body = list.length > 0 ? `<ul>${list.join('')}</ul>` : '<p class="hint">none found — open a VS Code window with the Kilo Code extension</p>';
   return `
 <section>
-  <h2>Экземпляры Kilo</h2>
+  <h2>Kilo Instances</h2>
   ${body}
 </section>`;
 }
 
 function sectionActions(state: PanelState): string {
   const primary: string[] = [];
-  if (state.status === 'stopped') primary.push(button('start', 'Запустить сервер'));
-  if (state.status === 'running') primary.push(button('stop', 'Остановить'), button('restart', 'Перезапустить — новый PIN', { secondary: true }));
-  if (state.status === 'port-busy') primary.push(button('start', 'Повторить запуск'));
-  const always = [button('reset', 'Сбросить сессии телефонов', { secondary: true }), button('log', 'Журнал', { secondary: true })];
+  if (state.status === 'stopped') primary.push(button('start', 'Start Server'));
+  if (state.status === 'running') primary.push(button('stop', 'Stop'), button('restart', 'Restart — New PIN', { secondary: true }));
+  if (state.status === 'port-busy') primary.push(button('start', 'Retry Start'));
+  const always = [button('reset', 'Sign Out All Devices', { secondary: true }), button('log', 'Log', { secondary: true })];
   return `
 <div class="actions">${[...primary, ...always].join('')}</div>`;
 }
 
-/** HTML панели: `cspSource` — `webview.cspSource` (стили VS Code), `nonce` — свежий для каждой отрисовки. */
+/** Panel HTML: `cspSource` is `webview.cspSource` (VS Code styles), `nonce` is fresh for each render. */
 export function panelHtml(state: PanelState, cspSource: string, nonce: string): string {
   const statusText: Readonly<Record<BridgeStatus, string>> = {
-    running: `Запущен — порт ${state.port}`,
-    starting: 'Запускается…',
-    stopped: 'Остановлен',
-    'port-busy': `Порт ${state.port} занят`,
+    running: `Running — port ${state.port}`,
+    starting: 'Starting…',
+    stopped: 'Stopped',
+    'port-busy': `Port ${state.port} is busy`,
   };
   return `<!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">

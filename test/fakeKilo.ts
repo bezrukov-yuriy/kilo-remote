@@ -1,5 +1,5 @@
 /**
- * Фейковый сервер `kilo serve` для тестов: настоящие HTTP и SSE на loopback, произвольные ответы.
+ * Fake `kilo serve` server for tests: real HTTP and SSE on loopback, arbitrary responses.
  */
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
@@ -24,24 +24,24 @@ type Handler = (request: RecordedRequest, res: ServerResponse) => RouteResponse 
 export interface FakeKilo {
   port: number;
   password: string;
-  /** Запросы в порядке поступления. */
+  /** Requests in arrival order. */
   requests: RecordedRequest[];
-  /** Ответ маршрута: путь без query; по умолчанию — 200 `{}`. */
+  /** Route response: path without query; by default — 200 `{}`. */
   routes: Map<string, Handler>;
-  /** Отправить событие всем подписчикам `/event`. */
+  /** Send an event to all `/event` subscribers. */
   emit(event: unknown): void;
-  /** Разорвать все SSE-соединения (как перезапуск сервера). */
+  /** Drop all SSE connections (like a server restart). */
   dropEvents(): void;
   close(): Promise<void>;
 }
 
 const SESSIONS = [
-  { id: 'ses_root1', title: 'Первая', time: { created: 1000, updated: 3000 } },
-  { id: 'ses_child', parentID: 'ses_root1', title: 'Дочерняя', time: { created: 2000, updated: 4000 } },
-  { id: 'ses_root2', title: 'Вторая', time: { created: 1500, updated: 2500 } },
+  { id: 'ses_root1', title: 'First', time: { created: 1000, updated: 3000 } },
+  { id: 'ses_child', parentID: 'ses_root1', title: 'Child', time: { created: 2000, updated: 4000 } },
+  { id: 'ses_root2', title: 'Second', time: { created: 1500, updated: 2500 } },
 ];
 
-/** Ответы, повторяющие формы живого сервера (зонд, Kilo Code 7.11.3). */
+/** Responses repeating the live server's shapes (probe, Kilo Code 7.11.3). */
 export function defaultRoutes(): Map<string, Handler> {
   return new Map<string, Handler>([
     ['/global/health', () => ({ body: { healthy: true } })],
@@ -53,7 +53,7 @@ export function defaultRoutes(): Map<string, Handler> {
       '/session/ses_root1/message',
       () => ({
         body: [
-          { info: { id: 'msg_1', role: 'user', time: { created: 1 } }, parts: [{ id: 'prt_1', type: 'text', text: 'Привет' }] },
+          { info: { id: 'msg_1', role: 'user', time: { created: 1 } }, parts: [{ id: 'prt_1', type: 'text', text: 'Hello' }] },
           { info: { id: 'msg_2', role: 'assistant', time: { created: 2, completed: 3 } }, parts: [{ id: 'prt_2', type: 'tool', tool: 'bash', state: { status: 'completed', input: { command: 'npm test' }, output: 'ok' } }] },
         ],
       }),
@@ -117,7 +117,7 @@ export async function startFakeKilo(): Promise<FakeKilo> {
 
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
-  if (address === null || typeof address === 'string') throw new Error('нет порта');
+  if (address === null || typeof address === 'string') throw new Error('no port');
   const port = address.port;
 
   return {

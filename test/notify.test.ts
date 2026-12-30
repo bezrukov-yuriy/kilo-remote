@@ -7,18 +7,18 @@ function row(id: string, status: SessionRow['status']): SessionRow {
   return { id, title: id, status, pending: 0, time: { created: 0, updated: 0 } };
 }
 
-test('createStatusTracker: завершение (→ idle) и запрос (→ waiting) сообщаются; первое наблюдение и начало хода — нет', () => {
+test('createStatusTracker: finished (→ idle) and waiting (→ waiting) are reported; first sighting and turn start are not', () => {
   const seen: { kind: string; dir: string; id: string }[] = [];
   const tracker = createStatusTracker(({ kind, dir, row: r }) => seen.push({ kind, dir, id: r.id }));
-  tracker.track('/p/a', [row('s1', 'busy'), row('s2', 'idle')]); // базовая линия — без уведомлений
-  tracker.track('/p/a', [row('s1', 'busy'), row('s2', 'idle')]); // без изменений
+  tracker.track('/p/a', [row('s1', 'busy'), row('s2', 'idle')]); // baseline — no notifications
+  tracker.track('/p/a', [row('s1', 'busy'), row('s2', 'idle')]); // no changes
   assert.deepEqual(seen, []);
 
-  tracker.track('/p/a', [row('s1', 'waiting'), row('s2', 'idle')]); // агент спросил
-  tracker.track('/p/a', [row('s1', 'busy'), row('s2', 'busy')]); // ответили, s2 начали — ничего
-  tracker.track('/p/a', [row('s1', 'idle'), row('s2', 'idle')]); // оба завершились
-  tracker.track('/p/a', [row('s1', 'idle'), row('s2', 'waiting')]); // вопрос без наблюдаемого busy
-  tracker.track('/p/a', [row('s1', 'idle'), row('s2', 'idle')]); // waiting → idle — завершение
+  tracker.track('/p/a', [row('s1', 'waiting'), row('s2', 'idle')]); // the agent asked
+  tracker.track('/p/a', [row('s1', 'busy'), row('s2', 'busy')]); // answered, s2 started — nothing
+  tracker.track('/p/a', [row('s1', 'idle'), row('s2', 'idle')]); // both finished
+  tracker.track('/p/a', [row('s1', 'idle'), row('s2', 'waiting')]); // a question without an observed busy
+  tracker.track('/p/a', [row('s1', 'idle'), row('s2', 'idle')]); // waiting → idle — finished
   assert.deepEqual(seen, [
     { kind: 'waiting', dir: '/p/a', id: 's1' },
     { kind: 'finished', dir: '/p/a', id: 's1' },
@@ -28,19 +28,19 @@ test('createStatusTracker: завершение (→ idle) и запрос (→ 
   ]);
 });
 
-test('createStatusTracker: экземпляры независимы даже при одинаковых id; исчезнувшая сессия отслеживается заново', () => {
+test('createStatusTracker: instances are independent even with identical ids; a removed session is tracked anew', () => {
   const seen: string[] = [];
   const tracker = createStatusTracker(({ kind, dir, row: r }) => seen.push(`${kind} ${dir} ${r.id}`));
   tracker.track('/p/a', [row('s1', 'busy')]);
   tracker.track('/p/b', [row('s1', 'busy')]);
-  tracker.track('/p/a', []); // сессия a/s1 удалена
-  tracker.track('/p/a', [row('s1', 'idle')]); // новое наблюдение — снова базовая линия
+  tracker.track('/p/a', []); // session a/s1 removed
+  tracker.track('/p/a', [row('s1', 'idle')]); // a new sighting — the baseline again
   assert.deepEqual(seen, []);
-  tracker.track('/p/b', [row('s1', 'idle')]); // b/s1 завершилась
+  tracker.track('/p/b', [row('s1', 'idle')]); // b/s1 finished
   assert.deepEqual(seen, ['finished /p/b s1']);
 });
 
-test('projectOf: последний компонент каталога', () => {
+test('projectOf: last component of the directory', () => {
   assert.equal(projectOf('/home/u/kilo-remote'), 'kilo-remote');
   assert.equal(projectOf('/home/u/'), 'u');
   assert.equal(projectOf('/'), '/');

@@ -1,5 +1,6 @@
-# В VSIX входят только собранный бандл (dist/), мобильная страница (public/) и манифест с README.
-# Зависимостей в рантайме нет: esbuild втягивает весь TypeScript в один файл.
+# Only the built bundle (dist/), the web app (public/) and the manifest with README go into the VSIX.
+# There are no runtime dependencies: esbuild inlines all TypeScript into a single file.
+release/**
 .vscode/**
 src/**
 test/**

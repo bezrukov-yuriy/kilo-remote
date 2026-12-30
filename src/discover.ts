@@ -1,27 +1,28 @@
 /**
- * Обнаружение экземпляров `kilo serve` — HTTP-серверов, которые расширение Kilo Code
- * запускает в extension host каждого окна VS Code (один сервер на каталог workspace).
+ * Discovery of `kilo serve` instances — HTTP servers that the Kilo Code extension
+ * starts in the extension host of each VS Code window (one server per workspace directory).
  *
- * Порт процесс выбирает сам (`--port 0`: сначала стандартный 4096, занят — случайный),
- * пароль лежит только в окружении процесса (`KILO_SERVER_PASSWORD`), поэтому всё читается
- * из `/proc`: `cmdline` и `exe` — отбор процессов, `environ` — пароль, `cwd` — каталог,
- * `fd/*` ↔ `/proc/net/tcp{,6}` — порт. Функции разбора чистые и проверяются на фикстурах.
+ * The process picks the port itself (`--port 0`: the default 4096 first, a random one if busy),
+ * the password lives only in the process environment (`KILO_SERVER_PASSWORD`), so everything
+ * is read from `/proc`: `cmdline` and `exe` select processes, `environ` gives the password,
+ * `cwd` gives the directory, `fd/*` ↔ `/proc/net/tcp{,6}` give the port. The parsing
+ * functions are pure and are tested against fixtures.
  */
 import { readdir, readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
 
-/** Один экземпляр сервера `kilo serve`. */
+/** One `kilo serve` server instance. */
 export interface Instance {
   pid: number;
-  /** Порт, на котором сервер слушает loopback. */
+  /** Port the server listens on, on loopback. */
   port: number;
-  /** Пароль из `KILO_SERVER_PASSWORD`: не покидает мост и не попадает в ответы API. */
+  /** Password from `KILO_SERVER_PASSWORD`: never leaves the bridge and never appears in API responses. */
   password: string;
-  /** Каталог workspace — ключ, по которому API сервера различает данные экземпляра. */
+  /** Workspace directory — the key by which the server API tells instance data apart. */
   directory: string;
 }
 
-/** Экземпляр в ответе моста — без пароля. */
+/** Instance in a bridge response — no password. */
 export interface PublicInstance {
   directory: string;
   alive: boolean;
@@ -33,21 +34,21 @@ export const HEALTH_PATH = '/global/health';
 export const HEALTH_TIMEOUT_MS = 2000;
 export const RESCAN_INTERVAL_MS = 5000;
 
-/** Аргументы процесса из `/proc/<pid>/cmdline`: элементы разделены NUL. */
+/** Process arguments from `/proc/<pid>/cmdline`: entries are NUL-separated. */
 export function parseCmdline(text: string): string[] {
   const parts = text.split('\0');
   if (parts.at(-1) === '') parts.pop();
   return parts;
 }
 
-/** Процесс — это `…/bin/kilo serve`: отбор по аргументам и по настоящему исполняемому файлу (`exe`). */
+/** The process is `…/bin/kilo serve`: matched by arguments and by the real executable (`exe`). */
 export function isKiloServe(args: readonly string[], exe: string): boolean {
   const bin = args[0];
   const sub = args[1];
   return bin !== undefined && sub === 'serve' && path.basename(bin) === 'kilo' && path.basename(exe) === 'kilo';
 }
 
-/** Окружение процесса из `/proc/<pid>/environ`: записи `NAME=value` разделены NUL. */
+/** Process environment from `/proc/<pid>/environ`: `NAME=value` entries are NUL-separated. */
 export function parseEnviron(text: string): Record<string, string> {
   const env: Record<string, string> = {};
   for (const entry of text.split('\0')) {
@@ -58,15 +59,15 @@ export function parseEnviron(text: string): Record<string, string> {
   return env;
 }
 
-/** Inode из цели ссылки `/proc/<pid>/fd/<n>` вида `socket:[16784]`; не сокет — null. */
+/** Inode from the `/proc/<pid>/fd/<n>` link target of the form `socket:[16784]`; not a socket — null. */
 export function socketInode(linkTarget: string): string | null {
   const match = /^socket:\[(\d+)\]$/.exec(linkTarget);
   return match?.[1] ?? null;
 }
 
 /**
- * Порты в состоянии LISTEN (`st` = `0A`) у сокетов с заданными inode —
- * по тексту `/proc/net/tcp` или `/proc/net/tcp6`. Порты — из шестнадцатеричной записи.
+ * Ports in the LISTEN state (`st` = `0A`) of sockets with the given inodes —
+ * parsed from the text of `/proc/net/tcp` or `/proc/net/tcp6`. Ports come from the hexadecimal notation.
  */
 export function listenPorts(netText: string, inodes: ReadonlySet<string>): number[] {
   const ports: number[] = [];
@@ -83,17 +84,17 @@ export function listenPorts(netText: string, inodes: ReadonlySet<string>): numbe
   return ports.sort((a, b) => a - b);
 }
 
-/** Базовый адрес экземпляра — loopback: сервер слушает только его. */
+/** Instance base address is loopback: the server listens only there. */
 export function baseUrl(instance: Pick<Instance, 'port'>): string {
   return `http://127.0.0.1:${instance.port}`;
 }
 
-/** Заголовок авторизации сервера: Basic `kilo:<пароль>`. */
+/** Server authorization header: Basic `kilo:<password>`. */
 export function authorizationHeader(password: string): string {
   return `Basic ${Buffer.from(`kilo:${password}`).toString('base64')}`;
 }
 
-/** Добавляет к пути `directory` — query-параметр, которым сервер различает экземпляры. */
+/** Appends `directory` to the path — the query parameter the server uses to tell instances apart. */
 export function withDirectory(pathname: string, directory: string): string {
   return `${pathname}?directory=${encodeURIComponent(directory)}`;
 }
@@ -114,7 +115,7 @@ async function readLink(file: string): Promise<string | null> {
   }
 }
 
-/** Читает один процесс; не `kilo serve`, нет пароля или порта — null. */
+/** Reads one process; not `kilo serve`, or no password or port — null. */
 export async function readInstance(
   procRoot: string,
   pid: number,
@@ -151,14 +152,14 @@ export async function readInstance(
 }
 
 export interface ScanOptions {
-  /** Корень `/proc`; в тестах — временный каталог с фикстурами. */
+  /** `/proc` root; in tests — a temporary directory with fixtures. */
   procRoot?: string;
-  /** Текст `/proc/net/tcp` и `/proc/net/tcp6`; по умолчанию читаются из `procRoot`. */
+  /** Text of `/proc/net/tcp` and `/proc/net/tcp6`; read from `procRoot` by default. */
   netTcp?: string;
   netTcp6?: string;
 }
 
-/** Обходит `/proc/<pid>` и собирает все экземпляры `kilo serve`, доступные этому пользователю. */
+/** Walks `/proc/<pid>` and collects every `kilo serve` instance accessible to this user. */
 export async function scanInstances(options: ScanOptions = {}): Promise<Instance[]> {
   const root = options.procRoot ?? DEFAULT_PROC_ROOT;
   let entries: string[];
@@ -188,7 +189,7 @@ export interface HealthOptions {
   timeoutMs?: number;
 }
 
-/** Сервер отвечает на `GET /global/health` — экземпляр жив и пароль годится. */
+/** The server answers `GET /global/health` — the instance is alive and the password works. */
 export async function checkAlive(instance: Instance, options: HealthOptions = {}): Promise<boolean> {
   try {
     const res = await (options.fetchImpl ?? fetch)(`${baseUrl(instance)}${HEALTH_PATH}`, {
@@ -216,25 +217,25 @@ function pickByDirectory(instances: readonly Instance[], directory: string): Ins
 }
 
 export interface RegistryOptions extends ScanOptions, HealthOptions {
-  /** Период пересканирования; 0 — только по запросу. */
+  /** Rescan period; 0 — only on demand. */
   rescanIntervalMs?: number;
 }
 
 export interface Registry {
-  /** Пересканировать `/proc`; возвращает найденные экземпляры. Одновременные вызовы объединяются. */
+  /** Rescan `/proc`; returns the found instances. Concurrent calls are merged. */
   refresh(): Promise<Instance[]>;
-  /** Экземпляры последнего сканирования. */
+  /** Instances from the last scan. */
   current(): Instance[];
-  /** Экземпляр по каталогу; если в кэше нет — одно пересканирование. */
+  /** Instance by directory; on a cache miss — one rescan. */
   byDirectory(directory: string): Promise<Instance | null>;
-  /** Список для API (`{directory, alive}`): пересканирует и проверяет здоровье каждого. */
+  /** List for the API (`{directory, alive}`): rescans and health-checks each instance. */
   list(): Promise<PublicInstance[]>;
-  /** Подписка на смену набора экземпляров (pid, порт или каталог). */
+  /** Subscription to instance set changes (pid, port or directory). */
   onChange(listener: (instances: readonly Instance[]) => void): () => void;
   close(): void;
 }
 
-/** Реестр экземпляров: кэш по pid, фоновое пересканирование, проверка здоровья. */
+/** Instance registry: cache by pid, background rescan, health checks. */
 export function createRegistry(options: RegistryOptions = {}): Registry {
   const rescanMs = options.rescanIntervalMs ?? RESCAN_INTERVAL_MS;
   let instances: Instance[] = [];

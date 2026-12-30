@@ -25,7 +25,7 @@ const SESSIONS = [
   'str',
 ];
 
-test('parseSessions / parseStatuses / parsePending: терпеливы к лишнему и мусору', () => {
+test('parseSessions / parseStatuses / parsePending: tolerant of extra fields and junk', () => {
   assert.deepEqual(parseSessions(SESSIONS), [
     { id: 'ses_a', parentID: null, title: 'A', created: 10, updated: 30 },
     { id: 'ses_b', parentID: 'ses_a', title: 'B', created: 20, updated: 40 },
@@ -37,7 +37,7 @@ test('parseSessions / parseStatuses / parsePending: терпеливы к лиш
   assert.deepEqual(parsePending([{ id: 'per_1', sessionID: 'ses_a', permission: 'bash' }, { id: 1 }, null]), [{ id: 'per_1', sessionID: 'ses_a' }]);
 });
 
-test('buildSessionRows: корневые без детей, waiting важнее busy, свежие сверху', () => {
+test('buildSessionRows: roots without children, waiting beats busy, freshest first', () => {
   const rows = buildSessionRows(
     parseSessions(SESSIONS),
     { ses_a: 'busy', ses_c: 'retry', ses_b: 'busy' },
@@ -54,7 +54,7 @@ test('buildSessionRows: корневые без детей, waiting важнее
   );
 });
 
-test('isForwardableEvent: четыре семейства без дельт', () => {
+test('isForwardableEvent: four families, no deltas', () => {
   assert.equal(isForwardableEvent({ type: 'session.status', properties: {} }), true);
   assert.equal(isForwardableEvent({ type: 'message.part.updated' }), true);
   assert.equal(isForwardableEvent({ type: 'permission.replied' }), true);
@@ -66,7 +66,7 @@ test('isForwardableEvent: четыре семейства без дельт', ()
   assert.equal(isForwardableEvent({}), false);
 });
 
-test('parseSseBlock / createSseParser: data склеиваются, комментарии и event: учитываются, CRLF', () => {
+test('parseSseBlock / createSseParser: data lines are joined, comments and event: are handled, CRLF', () => {
   assert.deepEqual(parseSseBlock(['event: x', 'data: {"a":1}']), { event: 'x', data: '{"a":1}' });
   assert.deepEqual(parseSseBlock(['data: a', 'data: b']), { event: null, data: 'a\nb' });
   assert.deepEqual(parseSseBlock([': ping']), null);
@@ -86,7 +86,7 @@ async function listen(server: ReturnType<typeof createServer>): Promise<number> 
   return (server.address() as AddressInfo).port;
 }
 
-test('createKiloClient: Basic-авторизация, directory в query, результаты без исключений', async () => {
+test('createKiloClient: Basic auth, directory in the query, exception-free results', async () => {
   const seen: { url: string; auth: string | undefined; body: string; type: string | undefined }[] = [];
   const server = createServer((req, res) => {
     let body = '';
@@ -121,29 +121,29 @@ test('createKiloClient: Basic-авторизация, directory в query, рез
     assert.deepEqual(await client.get('/fail/500'), { ok: false, error: { code: 'http', status: 500, message: 'boom' } });
     const html = await client.get('/fail/html');
     assert.deepEqual(html, { ok: false, error: { code: 'http', status: 503, message: '<h1>down</h1>' } });
-    assert.deepEqual(await client.get('/fail/json'), { ok: false, error: { code: 'parse', message: 'ответ сервера — не JSON' } });
+    assert.deepEqual(await client.get('/fail/json'), { ok: false, error: { code: 'parse', message: 'server response is not JSON' } });
     assert.deepEqual(await client.get('/empty'), { ok: true, value: null });
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
   const dead = createKiloClient({ ...INSTANCE, port: 1 }, { timeoutMs: 500 });
-  assert.deepEqual(await dead.get('/x'), { ok: false, error: { code: 'network', message: 'сервер недоступен' } });
+  assert.deepEqual(await dead.get('/x'), { ok: false, error: { code: 'network', message: 'server unreachable' } });
 });
 
-test('createKiloClient: таймаут ответа', async () => {
+test('createKiloClient: response timeout', async () => {
   const server = createServer((req) => { req.on('data', () => undefined); });
   const port = await listen(server);
   try {
     const client = createKiloClient({ ...INSTANCE, port }, { timeoutMs: 100 });
-    assert.deepEqual(await client.get('/slow'), { ok: false, error: { code: 'timeout', message: 'сервер не ответил вовремя' } });
+    assert.deepEqual(await client.get('/slow'), { ok: false, error: { code: 'timeout', message: 'server did not respond in time' } });
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
 
-test('subscribeEvents: события, фильтрация, переподключение после обрыва, close()', async () => {
+test('subscribeEvents: events, filtering, reconnect after a disconnect, close()', async () => {
   const kilo = await startFakeKilo();
   const hub = new AbortController();
   const events: unknown[] = [];
@@ -159,12 +159,12 @@ test('subscribeEvents: события, фильтрация, переподкл�
     await waitFor(() => connects.length === 1);
     kilo.emit({ type: 'session.status', properties: { sessionID: 'ses_a', status: { type: 'busy' } } });
     kilo.emit({ type: 'sync', syncEvent: {} });
-    kilo.emit('не JSON');
+    kilo.emit('not JSON');
     await waitFor(() => events.length >= 2);
     assert.deepEqual(events[0], { type: 'session.status', properties: { sessionID: 'ses_a', status: { type: 'busy' } } });
 
     kilo.dropEvents();
-    await waitFor(() => connects.length === 2, 'переподключение');
+    await waitFor(() => connects.length === 2, 'reconnect');
     assert.deepEqual(disconnects, ['down']);
     kilo.emit({ type: 'session.idle', properties: { sessionID: 'ses_a' } });
     await waitFor(() => events.length >= 3);
@@ -173,17 +173,17 @@ test('subscribeEvents: события, фильтрация, переподкл�
     sub.close();
     hub.abort();
     await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.equal(connects.length, 2, 'после close() переподключений нет');
+    assert.equal(connects.length, 2, 'no reconnects after close()');
   } finally {
     hub.abort();
     await kilo.close();
   }
 });
 
-async function waitFor(condition: () => boolean, what = 'условие', timeoutMs = 3000): Promise<void> {
+async function waitFor(condition: () => boolean, what = 'condition', timeoutMs = 3000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!condition()) {
-    if (Date.now() > deadline) throw new Error(`Не дождались: ${what}`);
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for: ${what}`);
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 }

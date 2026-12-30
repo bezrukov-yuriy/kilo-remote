@@ -1,22 +1,22 @@
 /**
- * Kilo Remote — уведомления о ходе сессий.
+ * Kilo Remote — notifications about session progress.
  *
- * Страница перечитывает статусы после каждого события моста и сравнивает с предыдущими:
- * `busy → idle` — ход завершён, любой → `waiting` — агент ждёт ответа. Первое наблюдение
- * сессии — базовая линия, без уведомления. Состояние живёт столько же, сколько страница,
- * поэтому завершение замечается и после возвращения из другой сессии, и после свёрнутого
- * браузера (страницы iOS в фоне не выполняют код — сравнение произойдёт при возвращении).
+ * The page re-reads statuses after every bridge event and compares them with the previous ones:
+ * `busy → idle` — the turn finished, any → `waiting` — the agent is waiting for a reply. The first
+ * sighting of a session is the baseline, no notification. The state lives as long as the page,
+ * so a finish is noticed both after returning from another session and after a minimized
+ * browser (iOS pages do not run code in the background — the comparison happens on return).
  *
- * Формы: тост на странице, системное уведомление (Notification API — только когда страница
- * скрыта: на экране достаточно тоста), вибрация, сообщение aria-live для экранного диктора.
- * Notification API требует разрешения и есть не везде (HTTP, iOS) — всё необязательное:
- * без него остаются тост и aria-live. DOM используется только внутри функций — модуль
- * импортируется в тестах под Node.
+ * Forms: a toast on the page, a system notification (Notification API — only when the page
+ * is hidden: on screen a toast is enough), vibration, an aria-live message for the screen reader.
+ * The Notification API requires permission and is not available everywhere (HTTP, iOS) — everything
+ * is optional: without it the toast and aria-live remain. The DOM is used only inside functions —
+ * the module is imported in tests under Node.
  */
 
-// ─── Тост и aria-live ─────────────────────────────────────────────────────────
+// ─── Toast and aria-live ──────────────────────────────────────────────────────
 
-/** Короткое сообщение внизу экрана; `isError` — красная рамка. */
+/** A short message at the bottom of the screen; `isError` adds a red border. */
 export function toast(/** @type {string} */ text, /** @type {boolean} */ isError = false, /** @type {number} */ ms = 4000) {
   const node = document.createElement('div');
   node.className = `toast${isError ? ' toast-error' : ''}`;
@@ -25,21 +25,21 @@ export function toast(/** @type {string} */ text, /** @type {boolean} */ isError
   setTimeout(() => node.remove(), ms);
 }
 
-/** Сообщение для экранного диктора (visually-hidden область aria-live). */
+/** A message for the screen reader (visually-hidden aria-live region). */
 export function announce(/** @type {string} */ text) {
   const live = document.getElementById('live');
   if (live) live.textContent = text;
 }
 
-// ─── Системные уведомления ─────────────────────────────────────────────────────
+// ─── System notifications ─────────────────────────────────────────────────────
 
-/** `'unsupported' | 'default' | 'granted' | 'denied'` — как у Notification.permission. */
+/** `'unsupported' | 'default' | 'granted' | 'denied'` — same as Notification.permission. */
 export function notificationPermission() {
   if (typeof Notification === 'undefined' || typeof Notification.requestPermission !== 'function') return 'unsupported';
   return /** @type {'default' | 'granted' | 'denied'} */ (Notification.permission);
 }
 
-/** Запросить разрешение (по клику пользователя); возвращает новое состояние. */
+/** Request permission (on a user click); returns the new state. */
 export async function requestNotifications() {
   if (notificationPermission() === 'unsupported') return 'unsupported';
   try {
@@ -54,7 +54,7 @@ function systemNotification(/** @type {string} */ title, /** @type {Notification
   try {
     new Notification(title, options);
   } catch {
-    // iOS Safari и некоторые браузеры дают создавать уведомления только Service Worker — остаётся тост
+    // iOS Safari and some browsers only let a Service Worker create notifications — the toast remains
   }
 }
 
@@ -62,14 +62,14 @@ function vibrate(/** @type {number[]} */ pattern) {
   try {
     navigator.vibrate?.(pattern);
   } catch {
-    // не поддерживается
+    // not supported
   }
 }
 
-// ─── Переходы статусов ─────────────────────────────────────────────────────────
+// ─── Status transitions ───────────────────────────────────────────────────────
 
 /**
- * Имя проекта — последний компонент каталога экземпляра.
+ * The project name — the last component of the instance directory.
  * @param {string} [dir]
  */
 export function projectOf(dir) {
@@ -80,7 +80,7 @@ export function projectOf(dir) {
 }
 
 /**
- * Строка сессии, как её возвращает `/api/sessions` (поля, нужные трекеру).
+ * A session row as returned by `/api/sessions` (the fields the tracker needs).
  *
  * @typedef {{ id: string, title: string, status: 'busy' | 'waiting' | 'idle' }} TrackedRow
  */
@@ -90,9 +90,9 @@ export function projectOf(dir) {
  */
 
 /**
- * Отслеживает статусы сессий по экземплярам и сообщает о переходах в `onTransition`:
- * `kind: 'finished'` — ход завершён (стало `idle`), `kind: 'waiting'` — появился запрос,
- * ждущий ответа. Начало хода (`idle → busy`) не сообщается.
+ * Tracks session statuses per instance and reports transitions to `onTransition`:
+ * `kind: 'finished'` — the turn finished (now `idle`), `kind: 'waiting'` — a request
+ * waiting for a reply appeared. The start of a turn (`idle → busy`) is not reported.
  *
  * @param {(transition: Transition) => void} onTransition
  */
@@ -100,8 +100,8 @@ export function createStatusTracker(onTransition) {
   const statuses = new Map();
   return {
     /**
-     * Строки одного экземпляра (`/api/sessions?dir=`); сессии, которых нет в `rows`,
-     * перестают отслеживаться.
+     * The rows of one instance (`/api/sessions?dir=`); sessions missing from `rows`
+     * stop being tracked.
      *
      * @param {string} dir
      * @param {readonly TrackedRow[]} rows
@@ -126,16 +126,16 @@ export function createStatusTracker(onTransition) {
 
 /** @param {Transition} transition */
 function notifyTransition({ kind, dir, row }) {
-  const title = row.title || 'Без заголовка';
+  const title = row.title || 'Untitled';
   const text = kind === 'finished'
-    ? `Сессия «${title}» завершена (${projectOf(dir)})`
-    : `Сессия «${title}» ждёт ответа (${projectOf(dir)})`;
+    ? `Session "${title}" finished (${projectOf(dir)})`
+    : `Session "${title}" is waiting for a reply (${projectOf(dir)})`;
   toast(text, false, kind === 'finished' ? 5000 : 8000);
   announce(text);
   if (document.visibilityState === 'visible') {
     vibrate(kind === 'finished' ? [120, 60, 120] : [200, 100, 200, 100, 200]);
   } else {
-    // экран погашен или открыто другое приложение — тоста не видно, нужно системное уведомление
+    // the screen is off or another app is open — the toast is not visible, a system notification is needed
     systemNotification('Kilo Remote', { body: text, tag: `kilo-${kind}-${dir}-${row.id}` });
   }
 }
@@ -143,8 +143,8 @@ function notifyTransition({ kind, dir, row }) {
 const tracker = createStatusTracker(notifyTransition);
 
 /**
- * Строки сессий экземпляра (`/api/sessions?dir=`) → уведомления о переходах.
- * Одно состояние на всю страницу — им пользуются и список, и экран сессии.
+ * The session rows of an instance (`/api/sessions?dir=`) → transition notifications.
+ * One state for the whole page — both the list and the session screen feed it.
  * @param {string} dir
  * @param {readonly TrackedRow[]} rows
  */

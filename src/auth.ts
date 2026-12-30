@@ -1,10 +1,10 @@
 /**
- * Аутентификация телефона: PIN → сессионный токен в cookie.
+ * Device authentication: PIN → session token in a cookie.
  *
- * PIN — 6 цифр, новый при каждом запуске моста, печатается в терминале. Обменивается на
- * токен (32 случайных байта), который в файле `sessions.json` хранится только sha256-хэшем
- * со сроком 30 дней — телефон остаётся в системе и после перезапуска моста.
- * Лимит попыток — в памяти: 5 неверных PIN с адреса за 10 минут → 429 с `Retry-After`.
+ * The PIN is 6 digits, new on every bridge start, printed to the terminal. It is exchanged for
+ * a token (32 random bytes) whose `sessions.json` file stores only the sha256 hash
+ * with a 30-day lifetime — a device stays signed in across bridge restarts.
+ * The attempt limit is in memory: 5 wrong PINs from an address in 10 minutes → 429 with `Retry-After`.
  */
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -16,12 +16,12 @@ export const SESSION_COOKIE = 'kilo_remote';
 export const MAX_PIN_ATTEMPTS = 5;
 export const RATE_WINDOW_MS = 10 * 60 * 1000;
 
-/** Новый PIN — случайные 6 цифр без ведущего нуля. */
+/** A new PIN — six random digits without a leading zero. */
 export function generatePin(): string {
   return String(randomInt(100000, 1000000));
 }
 
-/** Годится ли введённый PIN по форме (6 цифр) — проверяется до сравнения. */
+/** Whether the entered PIN is shaped correctly (6 digits) — checked before comparison. */
 export function isPinShaped(value: unknown): value is string {
   return typeof value === 'string' && PIN_PATTERN.test(value);
 }
@@ -30,7 +30,7 @@ function digest(text: string): Buffer {
   return createHash('sha256').update(text).digest();
 }
 
-/** Сравнение PIN за постоянное время — по sha256, чтобы длина не влияла на время. */
+/** Constant-time PIN comparison — via sha256, so the length does not affect timing. */
 export function verifyPin(expected: string, attempt: string): boolean {
   const a = digest(expected);
   const b = digest(attempt);
@@ -41,18 +41,18 @@ function sha256Hex(text: string): string {
   return createHash('sha256').update(text).digest('hex');
 }
 
-// ─── Лимит попыток ──────────────────────────────────────────────────────────────
+// ─── Attempt limit ──────────────────────────────────────────────────────────────
 
 export interface RateStatus {
   allowed: boolean;
-  /** Секунд до сброса счётчика (когда `allowed === false`). */
+  /** Seconds until the counter resets (when `allowed === false`). */
   retryAfterSec: number;
 }
 
 export interface RateLimiter {
-  /** Засчитать неверную попытку. */
+  /** Count a wrong attempt. */
   fail(ip: string): void;
-  /** Верный PIN — счётчик обнуляется. */
+  /** A correct PIN resets the counter. */
   reset(ip: string): void;
   check(ip: string): RateStatus;
 }
@@ -68,7 +68,7 @@ interface Attempts {
   firstAt: number;
 }
 
-/** Лимит попыток по адресам в памяти; просроченные записи убираются при каждом обращении. */
+/** In-memory attempt limit per address; expired records are dropped on every call. */
 export function createRateLimiter(options: RateLimiterOptions = {}): RateLimiter {
   const maxAttempts = options.maxAttempts ?? MAX_PIN_ATTEMPTS;
   const windowMs = options.windowMs ?? RATE_WINDOW_MS;
@@ -100,7 +100,7 @@ export function createRateLimiter(options: RateLimiterOptions = {}): RateLimiter
   };
 }
 
-// ─── Сессионные токены ─────────────────────────────────────────────────────────
+// ─── Session tokens ────────────────────────────────────────────────────────────
 
 interface StoredSession {
   hash: string;
@@ -134,26 +134,26 @@ function parseStore(text: string): StoredSession[] {
 }
 
 export interface SessionStore {
-  /** Выдаёт новый токен и запоминает его хэш. */
+  /** Issues a new token and remembers its hash. */
   issue(): string;
-  /** Токен известен и не просрочен. */
+  /** The token is known and not expired. */
   validate(token: string): boolean;
-  /** Убрать просроченные. */
+  /** Drop expired tokens. */
   prune(): void;
-  /** Удалить все сессии (`npm start -- --reset`). */
+  /** Delete all sessions (`npm start -- --reset`). */
   reset(): void;
-  /** Файл перезаписан (для тестов). */
+  /** The file has been rewritten (for tests). */
   flushed(): Promise<void>;
 }
 
 export interface SessionStoreOptions {
   ttlMs?: number;
   now?: () => number;
-  /** Предупреждение — файл состояния недоступен для записи. */
+  /** Warning — the state file is not writable. */
   warn?: (message: string) => void;
 }
 
-/** Сессии в `~/.config/kilo-remote/sessions.json`: только хэши токенов и сроки. Файл читается до первого обращения. */
+/** Sessions in `~/.config/kilo-remote/sessions.json`: only token hashes and expiry times. The file is read before the first call. */
 export async function createSessionStore(file: string, options: SessionStoreOptions = {}): Promise<SessionStore> {
   const ttlMs = options.ttlMs ?? SESSION_TTL_MS;
   const now = options.now ?? Date.now;
@@ -176,7 +176,7 @@ export async function createSessionStore(file: string, options: SessionStoreOpti
         await writeFile(tmp, JSON.stringify(payload, null, 2), 'utf8');
         await rename(tmp, file);
       } catch {
-        warn(`Не удалось записать ${file} — сессии живут только в памяти до перезапуска`);
+        warn(`Failed to write ${file} — sessions live only in memory until the next start`);
       }
     });
     return saves;
@@ -221,19 +221,19 @@ export function parseCookies(header: string | undefined): Record<string, string>
     try {
       value = decodeURIComponent(value);
     } catch {
-      // повреждённая кодировка — берём как есть
+      // broken encoding — keep the value as is
     }
     if (name) out[name] = value;
   }
   return out;
 }
 
-/** Cookie сессии: HttpOnly, SameSite=Strict, на весь сайт. */
+/** Session cookie: HttpOnly, SameSite=Strict, site-wide. */
 export function sessionCookie(token: string, maxAgeSec: number): string {
   return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAgeSec}`;
 }
 
-/** Убирает cookie сессии (после `--reset` или выхода). */
+/** Clears the session cookie (after `--reset` or sign-out). */
 export function clearCookie(): string {
   return `${SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`;
 }

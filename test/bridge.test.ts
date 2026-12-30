@@ -16,7 +16,7 @@ interface Workspace {
   cleanup(): Promise<void>;
 }
 
-/** Изолированное окружение моста: своя статика, свой файл сессий и пустой `/proc` без экземпляров. */
+/** Isolated bridge environment: its own static files, its own session file and an empty `/proc` without instances. */
 async function workspace(): Promise<Workspace> {
   const root = await mkdtemp(path.join(tmpdir(), 'kilo-remote-bridge-'));
   const publicDir = path.join(root, 'public');
@@ -53,7 +53,7 @@ async function call(port: number, method: string, pathname: string, init: { body
   return { status: res.status, headers: Object.fromEntries(res.headers) };
 }
 
-/** Порт никто не слушает: соединение не установилось (в mirrored-режиме WSL закрытый порт может и не отбить его — таймаут тоже «свободен»). */
+/** Nobody listens on the port: the connection did not establish (in WSL mirrored mode a closed port may not refuse it — a timeout counts as free too). */
 function isPortFree(port: number): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = net.connect({ port, host: '127.0.0.1' });
@@ -67,7 +67,7 @@ function isPortFree(port: number): Promise<boolean> {
   });
 }
 
-test('startBridge: запуск, PIN, сессии переживают перезапуск, сброс на живом мосту, остановка', async () => {
+test('startBridge: start, PIN, sessions survive a restart, reset on a live bridge, stop', async () => {
   const dir = await workspace();
   try {
     const seen: string[] = [];
@@ -75,7 +75,7 @@ test('startBridge: запуск, PIN, сессии переживают пере
     if (!first.ok) throw new Error(first.error.message);
     const bridge = first.bridge;
     assert.match(bridge.pin, /^[1-9]\d{5}$/);
-    assert.ok(bridge.port > 0, 'порт 0 → назначенный системой');
+    assert.ok(bridge.port > 0, 'port 0 → assigned by the system');
     assert.equal(bridge.host, '127.0.0.1');
     assert.deepEqual(bridge.instances(), []);
 
@@ -87,7 +87,7 @@ test('startBridge: запуск, PIN, сессии переживают пере
     assert.match(cookie, new RegExp(`^${SESSION_COOKIE}=`));
     assert.equal((await call(bridge.port, 'GET', '/api/instances', { cookie })).status, 200);
 
-    // перезапуск на том же порту: PIN новый, cookie телефона переживает
+    // restart on the same port: the PIN is new, the device cookie survives
     const oldPin = bridge.pin;
     await bridge.stop();
     assert.equal(await isPortFree(bridge.port), true);
@@ -96,10 +96,10 @@ test('startBridge: запуск, PIN, сессии переживают пере
     if (!second.ok) throw new Error(second.error.message);
     assert.equal(second.bridge.port, bridge.port);
     assert.notEqual(second.bridge.pin, oldPin);
-    assert.equal((await call(second.bridge.port, 'GET', '/api/instances', { cookie })).status, 200, 'cookie переживает перезапуск');
-    assert.equal((await call(second.bridge.port, 'POST', '/api/pin', { body: { pin: oldPin } })).status, 401, 'старый PIN не годится');
+    assert.equal((await call(second.bridge.port, 'GET', '/api/instances', { cookie })).status, 200, 'cookie survives the restart');
+    assert.equal((await call(second.bridge.port, 'POST', '/api/pin', { body: { pin: oldPin } })).status, 401, 'the old PIN no longer works');
 
-    // сброс сессий на живом мосту: файл перезаписан, токен отозван
+    // session reset on a live bridge: the file is rewritten, the token is revoked
     await second.bridge.resetSessions();
     const stored = JSON.parse(await readFile(dir.sessionsFile, 'utf8')) as { sessions: unknown[] };
     assert.deepEqual(stored.sessions, []);
@@ -107,13 +107,13 @@ test('startBridge: запуск, PIN, сессии переживают пере
 
     await second.bridge.stop();
     assert.equal(await isPortFree(second.bridge.port), true);
-    assert.deepEqual(seen, [], 'без экземпляров `onInstances` не вызывается');
+    assert.deepEqual(seen, [], '`onInstances` is not called without instances');
   } finally {
     await dir.cleanup();
   }
 });
 
-test('startBridge: занятый порт — результат с EADDRINUSE, после освобождения порт доступен', async () => {
+test('startBridge: port busy — a result with EADDRINUSE, after release the port is available', async () => {
   const dir = await workspace();
   try {
     const owner = await startBridge(options(dir));
@@ -122,8 +122,8 @@ test('startBridge: занятый порт — результат с EADDRINUSE,
     assert.equal(blocked.ok, false);
     if (blocked.ok) return;
     assert.equal(blocked.error.code, 'EADDRINUSE');
-    assert.match(blocked.error.message, new RegExp(`^Не удалось запустить сервер на 127\\.0\\.0\\.1:${owner.bridge.port}: `));
-    assert.equal((await call(owner.bridge.port, 'GET', '/')).status, 200, 'владелец продолжает работать');
+    assert.match(blocked.error.message, new RegExp(`^Failed to start the server on 127\\.0\\.0\\.1:${owner.bridge.port}: `));
+    assert.equal((await call(owner.bridge.port, 'GET', '/')).status, 200, 'the owner keeps running');
 
     await owner.bridge.stop();
     const again = await startBridge(options(dir, { port: owner.bridge.port }));
@@ -135,7 +135,7 @@ test('startBridge: занятый порт — результат с EADDRINUSE,
   }
 });
 
-test('resetSessionStore: удаляет токены без запуска сервера', async () => {
+test('resetSessionStore: deletes tokens without starting the server', async () => {
   const dir = await workspace();
   try {
     const store = await createSessionStore(dir.sessionsFile, { warn: () => undefined });
@@ -154,8 +154,8 @@ test('resetSessionStore: удаляет токены без запуска се�
   }
 });
 
-test('describeInstances и defaultSessionsFile', () => {
-  assert.equal(describeInstances([]), 'не найдены — откройте окно VS Code с расширением Kilo Code');
+test('describeInstances and defaultSessionsFile', () => {
+  assert.equal(describeInstances([]), 'not found — open a VS Code window with the Kilo Code extension');
   const instances: Instance[] = [
     { pid: 1, port: 4096, password: 'x', directory: '/home/u/proj' },
     { pid: 2, port: 5000, password: 'y', directory: '/' },

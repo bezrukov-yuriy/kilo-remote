@@ -1,11 +1,11 @@
 /**
- * HTTP-сервер моста (только `node:http`).
+ * Bridge HTTP server (`node:http` only).
  *
- * Статика (`/`, `app.js`, `style.css`, манифест) — без авторизации: страница сама просит PIN.
- * Всё остальное — `/api/*`: cookie с сессионным токеном (кроме `POST /api/pin`), POST — только
- * `Content-Type: application/json`, при наличии `Origin` он должен совпадать с `Host` (иначе 403).
- * Каталог экземпляра (`dir`) принимается только из числа найденных — иначе 404.
- * Пароль Kilo не покидает мост: клиенту уходят только данные API.
+ * Static files (`/`, `app.js`, `style.css`, the manifest) — without auth: the page asks for the PIN itself.
+ * Everything else is `/api/*`: a cookie with a session token (except `POST /api/pin`); POST accepts only
+ * `Content-Type: application/json`, and if `Origin` is present it must match `Host` (otherwise 403).
+ * The instance directory (`dir`) is accepted only from the discovered ones — otherwise 404.
+ * The Kilo password never leaves the bridge: the client receives only API data.
  */
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
@@ -19,7 +19,7 @@ import type { Instance, Registry } from './discover.ts';
 import type { EventHub, EventListener } from './events.ts';
 
 export const PING_INTERVAL_MS = 15_000;
-/** Сколько мост ждёт ответа Kilo на промпт, прежде чем ответить `202 { pending: true }`. */
+/** How long the bridge waits for Kilo's reply to a prompt before responding `202 { pending: true }`. */
 export const PROMPT_WAIT_MS = 20_000;
 export const MAX_BODY_BYTES = 256 * 1024;
 export const MAX_PROMPT_CHARS = 100_000;
@@ -41,7 +41,7 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
 
 const CSP = "default-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
-/** Маршруты, доступные только одним методом: неверный метод — 405. */
+/** Routes served by a single method only: a wrong method gets 405. */
 const POST_ONLY: ReadonlySet<string> = new Set(['/api/pin', '/api/prompt', '/api/abort', '/api/permission', '/api/question', '/api/question-reject']);
 const GET_ONLY: ReadonlySet<string> = new Set(['/api/instances', '/api/events']);
 const GET_WITH_DIR: ReadonlySet<string> = new Set(['/api/pending', '/api/sessions', '/api/messages']);
@@ -53,11 +53,11 @@ export interface ServerOptions {
   sessions: SessionStore;
   limiter: RateLimiter;
   publicDir: string;
-  /** Клиент экземпляра; в тестах — с фейковым fetch. */
+  /** Client of an instance; in tests — with a fake fetch. */
   getClient?: (instance: Instance) => KiloClient;
-  /** Ожидание ответа на промпт (тесты). */
+  /** How long to wait for a prompt reply (tests). */
   promptWaitMs?: number;
-  /** Ошибка обработки запроса (по умолчанию — `console.error`; в расширении — OutputChannel). */
+  /** Request handling error (by default — `console.error`; in the extension — OutputChannel). */
   onError?: (message: string, error: unknown) => void;
 }
 
@@ -80,7 +80,7 @@ function fail(res: ServerResponse, status: number, code: string, message?: strin
 
 function kiloFailure(res: ServerResponse, error: KiloError): void {
   if (error.code === 'http') fail(res, 502, 'kilo_error', `Kilo: ${error.status ?? ''} ${error.message}`.trim());
-  else fail(res, 502, 'kilo_unavailable', 'Kilo API недоступен или изменился');
+  else fail(res, 502, 'kilo_unavailable', 'Kilo API is unavailable or has changed');
 }
 
 async function readJson(req: IncomingMessage): Promise<{ ok: true; value: Json } | { ok: false; status: number; code: string }> {
@@ -106,7 +106,7 @@ function remoteAddress(req: IncomingMessage): string {
   return req.socket.remoteAddress ?? 'unknown';
 }
 
-/** Каталог из тела POST — обязателен и должен быть найденным экземпляром. */
+/** Directory from the POST body — required and must be a discovered instance. */
 async function resolveFromJson(
   options: ServerOptions,
   body: Json,
@@ -114,7 +114,7 @@ async function resolveFromJson(
 ): Promise<{ instance: Instance; client: KiloClient } | null> {
   const dir = body['dir'];
   if (typeof dir !== 'string' || !dir) {
-    fail(res, 400, 'missing_dir', 'Не указан каталог экземпляра');
+    fail(res, 400, 'missing_dir', 'Instance directory is not specified');
     return null;
   }
   return resolveDirectory(options, dir, res);
@@ -127,7 +127,7 @@ async function resolveDirectory(
 ): Promise<{ instance: Instance; client: KiloClient } | null> {
   const instance = await options.registry.byDirectory(dir);
   if (!instance) {
-    fail(res, 404, 'unknown_directory', 'Экземпляр Kilo не найден');
+    fail(res, 404, 'unknown_directory', 'Kilo instance not found');
     return null;
   }
   return { instance, client: (options.getClient ?? createKiloClient)(instance) };
@@ -141,7 +141,7 @@ function requestId(value: unknown): string | null {
   return typeof value === 'string' && REQUEST_ID_PATTERN.test(value) ? value : null;
 }
 
-/** `answers` вопроса Kilo: один-двадцать непустых массивов строк (по одному на вопрос). */
+/** Kilo question `answers`: one to twenty non-empty arrays of strings (one per question). */
 function isAnswerArrays(value: unknown): value is string[][] {
   if (!Array.isArray(value) || value.length === 0 || value.length > 20) return false;
   return value.every(
@@ -154,7 +154,7 @@ async function serveStatic(options: ServerOptions, pathname: string, res: Server
   const type = CONTENT_TYPES[path.extname(relative)];
   if (!type || relative.slice(1).includes('/') || relative.includes('..')) {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Не найдено');
+    res.end('Not found');
     return;
   }
   try {
@@ -169,7 +169,7 @@ async function serveStatic(options: ServerOptions, pathname: string, res: Server
     res.end(body);
   } catch {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Не найдено');
+    res.end('Not found');
   }
 }
 
@@ -177,13 +177,13 @@ function handlePin(options: ServerOptions, req: IncomingMessage, res: ServerResp
   const ip = remoteAddress(req);
   const limit = options.limiter.check(ip);
   if (!limit.allowed) {
-    fail(res, 429, 'too_many_attempts', 'Слишком много попыток, подождите', { 'Retry-After': String(limit.retryAfterSec) });
+    fail(res, 429, 'too_many_attempts', 'Too many attempts, try again later', { 'Retry-After': String(limit.retryAfterSec) });
     return;
   }
   const pin = body['pin'];
   if (!isPinShaped(pin) || !verifyPin(options.pin, pin)) {
     options.limiter.fail(ip);
-    fail(res, 401, 'invalid_pin', 'Неверный PIN');
+    fail(res, 401, 'invalid_pin', 'Invalid PIN');
     return;
   }
   options.limiter.reset(ip);
@@ -233,14 +233,14 @@ async function handleApi(options: ServerOptions, req: IncomingMessage, res: Serv
       host = null;
     }
     if (host === null || host !== req.headers.host) {
-      fail(res, 403, 'origin_mismatch', 'Запрос с чужого адреса отклонён');
+      fail(res, 403, 'origin_mismatch', 'Request from a foreign origin rejected');
       return;
     }
   }
   if (isPost) {
     const type = req.headers['content-type'] ?? '';
     if (!type.toLowerCase().startsWith('application/json')) {
-      fail(res, 415, 'unsupported_media_type', 'Ожидается application/json');
+      fail(res, 415, 'unsupported_media_type', 'application/json expected');
       return;
     }
   }
@@ -257,7 +257,7 @@ async function handleApi(options: ServerOptions, req: IncomingMessage, res: Serv
 
   const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
   if (!token || !options.sessions.validate(token)) {
-    fail(res, 401, 'unauthorized', 'Нужен PIN');
+    fail(res, 401, 'unauthorized', 'PIN required');
     return;
   }
   if (isPost && GET_ONLY.has(pathname)) {
@@ -296,10 +296,10 @@ async function handleApi(options: ServerOptions, req: IncomingMessage, res: Serv
       const reqId = requestId(body.value['requestId']);
       const reply = body.value['reply'];
       if (reqId === null || !(PERMISSION_REPLIES as readonly unknown[]).includes(reply)) {
-        fail(res, 400, 'invalid_request', 'Нужны requestId и reply (once | always | reject)');
+        fail(res, 400, 'invalid_request', 'requestId and reply (once | always | reject) are required');
         return;
       }
-      // Форма — как у самого расширения: все три ответа идут в /reply, `interactive` — ответил человек.
+      // The shape matches the extension itself: all three replies go to /reply, `interactive` — a human answered.
       const message = body.value['message'];
       const payload = typeof message === 'string' && message.trim() ? { reply, interactive: true, message: message.trim().slice(0, MAX_PROMPT_CHARS) } : { reply, interactive: true };
       const result = await client.post(`/permission/${reqId}/reply`, payload);
@@ -310,15 +310,15 @@ async function handleApi(options: ServerOptions, req: IncomingMessage, res: Serv
     if (pathname === '/api/question' || pathname === '/api/question-reject') {
       const reqId = requestId(body.value['requestId']);
       if (reqId === null) {
-        fail(res, 400, 'invalid_request', 'Нужен requestId');
+        fail(res, 400, 'invalid_request', 'requestId is required');
         return;
       }
       let result;
       if (pathname === '/api/question') {
-        // answers — по одному массиву строк на каждый вопрос (выбранные варианты или текст ответа)
+        // answers — one array of strings per question (selected options or the answer text)
         const answers = body.value['answers'];
         if (!isAnswerArrays(answers)) {
-          fail(res, 400, 'invalid_request', 'answers — массив непустых массивов строк, по одному на вопрос');
+          fail(res, 400, 'invalid_request', 'answers must be an array of non-empty string arrays, one per question');
           return;
         }
         result = await client.post(`/question/${reqId}/reply`, { answers });
@@ -331,18 +331,18 @@ async function handleApi(options: ServerOptions, req: IncomingMessage, res: Serv
     }
     const id = sessionId(body.value['id']);
     if (id === null) {
-      fail(res, 400, 'invalid_session', 'Неверный идентификатор сессии');
+      fail(res, 400, 'invalid_session', 'Invalid session identifier');
       return;
     }
     if (pathname === '/api/prompt') {
       const text = body.value['text'];
       if (typeof text !== 'string' || !text.trim() || text.length > MAX_PROMPT_CHARS) {
-        fail(res, 400, 'invalid_text', 'Пустой или слишком длинный промпт');
+        fail(res, 400, 'invalid_text', 'Prompt is empty or too long');
         return;
       }
-      // Kilo отвечает сообщением ассистента — после всего хода агента, который может идти минутами.
-      // Ждём недолго: быструю ошибку передаём как есть, долгий ход оставляем идти в фоне (202), а страница
-      // следит за ним по SSE.
+      // Kilo replies with the assistant message — after the whole agent turn, which can run for minutes.
+      // The wait is short: a quick error is passed through as is, a long turn keeps running in the background (202),
+      // and the page watches it over SSE.
       const upstream = client.post(`/session/${id}/message`, { parts: [{ type: 'text', text }] }, { timeoutMs: PROMPT_TIMEOUT_MS });
       void upstream.catch(() => undefined);
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -369,14 +369,14 @@ async function handleApi(options: ServerOptions, req: IncomingMessage, res: Serv
     return;
   }
 
-  // GET-маршруты с каталогом в query
+  // GET routes with the directory in the query
   if (!GET_WITH_DIR.has(pathname)) {
     fail(res, POST_ONLY.has(pathname) ? 405 : 404, POST_ONLY.has(pathname) ? 'method_not_allowed' : 'not_found');
     return;
   }
   const dir = url.searchParams.get('dir');
   if (!dir) {
-    fail(res, 400, 'missing_dir', 'Не указан каталог экземпляра');
+    fail(res, 400, 'missing_dir', 'Instance directory is not specified');
     return;
   }
   const target = await resolveDirectory(options, dir, res);
@@ -432,7 +432,7 @@ async function handleApi(options: ServerOptions, req: IncomingMessage, res: Serv
   }
   const id = sessionId(url.searchParams.get('id'));
   if (id === null) {
-    fail(res, 400, 'invalid_session', 'Неверный идентификатор сессии');
+    fail(res, 400, 'invalid_session', 'Invalid session identifier');
     return;
   }
   const result = await client.get(`/session/${id}/message`);
@@ -440,7 +440,7 @@ async function handleApi(options: ServerOptions, req: IncomingMessage, res: Serv
   else json(res, 200, result.value);
 }
 
-/** Сервер моста. `listen` отвергается с ошибкой (например, порт занят). */
+/** The bridge server. `listen` rejects with an error (e.g. the port is in use). */
 export function createBridgeServer(options: ServerOptions): BridgeServer {
   const server = createServer((req, res) => {
     void (async () => {
@@ -461,8 +461,8 @@ export function createBridgeServer(options: ServerOptions): BridgeServer {
       try {
         await handleApi(options, req, res, url);
       } catch (error) {
-        (options.onError ?? console.error)(`Ошибка обработки ${req.method} ${pathname}:`, error);
-        if (!res.headersSent) fail(res, 500, 'internal_error', 'Внутренняя ошибка моста');
+        (options.onError ?? console.error)(`Error handling ${req.method} ${pathname}:`, error);
+        if (!res.headersSent) fail(res, 500, 'internal_error', 'Internal bridge error');
         else res.end();
       }
     })();

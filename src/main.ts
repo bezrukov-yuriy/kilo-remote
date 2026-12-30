@@ -1,10 +1,10 @@
 /**
- * Вход моста для запуска из терминала: аргументы, баннер с PIN, обработчики процесса.
- * Сам запуск — `startBridge` (`bridge.ts`), им же пользуется расширение VS Code.
+ * Bridge entry point for running from a terminal: arguments, the banner with the PIN, process handlers.
+ * The start itself is `startBridge` (`bridge.ts`); the VS Code extension uses it too.
  *
- *   npm start                 — запустить мост (PIN печатается в терминал)
- *   npm start -- --reset      — удалить сессионные токены телефонов и выйти
- *   npm start -- --port 4190  — другой порт (или переменная PORT)
+ *   npm start                 — start the bridge (the PIN is printed to the terminal)
+ *   npm start -- --reset      — delete all device session tokens and exit
+ *   npm start -- --port 4190  — a different port (or the PORT variable)
  */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,11 +24,11 @@ function printBanner(port: number, pin: string, instances: readonly Instance[]):
   console.log('  PIN');
   for (const row of bigPin(pin)) console.log(`  ${row}`);
   console.log('');
-  console.log(`  Экземпляры   ${describeInstances(instances)}`);
-  // строка с цифрами — рядом с «крупным» PIN: псевдографику в узком терминале или журнале легко прочесть неверно
-  console.log(`  PIN (цифры)  ${pin}`);
+  console.log(`  Instances    ${describeInstances(instances)}`);
+  // the digits line — next to the "large" PIN: the ASCII art is easy to misread in a narrow terminal or a log
+  console.log(`  PIN (digits) ${pin}`);
   console.log('');
-  console.log('  Ctrl+C — остановить. PIN не логируется и не сохраняется.');
+  console.log('  Ctrl+C to stop. The PIN is neither logged nor saved.');
   console.log('');
 }
 
@@ -37,7 +37,7 @@ const sessionsFile = path.join(stateDir(), SESSIONS_FILE);
 
 if (args.reset) {
   await resetSessionStore(sessionsFile);
-  console.log(`Сессии телефонов сброшены (${sessionsFile}): при следующем входе понадобится PIN.`);
+  console.log(`All devices are signed out (${sessionsFile}): the PIN will be required on the next sign-in.`);
   process.exit(0);
 }
 
@@ -46,7 +46,7 @@ const result = await startBridge({
   host: args.host,
   publicDir,
   sessionsFile,
-  onInstances: (instances) => console.log(`Экземпляры: ${describeInstances(instances)}`),
+  onInstances: (instances) => console.log(`Instances: ${describeInstances(instances)}`),
 });
 if (!result.ok) {
   console.error(result.error.message);
@@ -61,16 +61,16 @@ function shutdown(): void {
   stopping = true;
   void (async () => {
     await bridge.stop();
-    console.log('Kilo Remote остановлен.');
+    console.log('Kilo Remote stopped.');
   })();
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
-// Сервис долгоживущий: неожиданная ошибка журналируется, процесс продолжает работать
+// The service is long-lived: an unexpected error is logged, the process keeps running
 process.on('uncaughtException', (error) => {
-  console.error(`Непойманная ошибка: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
+  console.error(`Uncaught error: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
 });
 process.on('unhandledRejection', (reason) => {
-  console.error(`Необработанный отказ промиса: ${reason instanceof Error ? reason.stack ?? reason.message : String(reason)}`);
+  console.error(`Unhandled promise rejection: ${reason instanceof Error ? reason.stack ?? reason.message : String(reason)}`);
 });
